@@ -31,6 +31,7 @@ import baritone.macaloton.config.MacalotonConfig;
 import baritone.macaloton.config.MacalotonConfigManager;
 import baritone.macaloton.llm.LlmRouter;
 import baritone.macaloton.llm.ProviderHealth;
+import baritone.macaloton.safety.SafetyMonitor;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -51,7 +52,7 @@ import static baritone.api.command.IBaritoneChatControl.FORCE_COMMAND_PREFIX;
 public class MacalotonCommand extends Command {
 
     public static final String ROOT_NAME = "macaloton";
-    private static final List<String> SUBCOMMANDS = Arrays.asList("help", "status", "reload", "version", "commands", "stop");
+    private static final List<String> SUBCOMMANDS = Arrays.asList("help", "status", "safety", "reload", "version", "commands", "stop");
 
     public MacalotonCommand(IBaritone baritone) {
         super(baritone, ROOT_NAME);
@@ -95,6 +96,10 @@ public class MacalotonCommand extends Command {
                 args.requireMax(0);
                 logStatus();
                 break;
+            case "safety":
+                args.requireMax(1);
+                handleSafety(args);
+                break;
             case "reload":
                 args.requireMax(0);
                 handleReload();
@@ -120,7 +125,8 @@ public class MacalotonCommand extends Command {
 
     private void logHelp(String label) {
         logDirect("Macaloton commands (#macaloton or /macaloton):");
-        logSubcommandLine(label, "status", "Show pathing, LLM router, and provider health");
+        logSubcommandLine(label, "status", "Show pathing, safety, LLM router, and provider health");
+        logSubcommandLine(label, "safety", "Show or toggle command guardrails & survival failsafes (on|off)");
         logSubcommandLine(label, "reload", "Reload config/macaloton/config.json and secrets.json");
         logSubcommandLine(label, "version", "Show Macaloton and Minecraft target version");
         logSubcommandLine(label, "commands", "List all Baritone/Macaloton commands");
@@ -177,6 +183,58 @@ public class MacalotonCommand extends Command {
                             snap.failures(), snap.lastHttpStatus(), snap.lastLatencyMs(), errPart));
                 }
             }
+            logSafetySummary(runtime);
+        }
+    }
+
+    private void logSafetySummary(MacalotonRuntime runtime) {
+        MacalotonConfig cfg = runtime.getConfigManager().getConfig();
+        SafetyMonitor monitor = runtime.getSafetyMonitor();
+        logDirect(String.format("  Safety: %s | minHP=%.1f | minFood=%d | voidOrLava=%s",
+                cfg.isSafetyEnabled() ? "enabled" : "disabled",
+                cfg.getMinHealthThreshold(),
+                cfg.getMinFoodThreshold(),
+                cfg.isEmergencyDisconnectOnVoidOrLava()));
+        logDirect(String.format("  Guardrails: allowed=%d, blocked=%d | triggers: blocked=%d failsafe=%d",
+                cfg.getAllowedCommandPrefixes().size(),
+                cfg.getBlockedCommands().size(),
+                monitor.getBlockedCommandsCount(),
+                monitor.getFailsafeTriggersCount()));
+        List<SafetyMonitor.TriggerRecord> recent = monitor.getRecentTriggers();
+        if (!recent.isEmpty()) {
+            logDirect("  Recent Safety Triggers:");
+            int start = Math.max(0, recent.size() - 5);
+            for (int i = start; i < recent.size(); i++) {
+                SafetyMonitor.TriggerRecord rec = recent.get(i);
+                logDirect("    [" + rec.category() + "] " + rec.timestamp() + " - " + rec.reason());
+            }
+        }
+    }
+
+    private void handleSafety(IArgConsumer args) throws CommandException {
+        if (!(this.baritone instanceof Baritone impl)) {
+            logDirect("Macaloton runtime is unavailable on this IBaritone instance.", ChatFormatting.RED);
+            return;
+        }
+        MacalotonRuntime runtime = impl.getMacalotonRuntime();
+        if (!args.hasAny()) {
+            logSafetySummary(runtime);
+            return;
+        }
+        String mode = args.getString().toLowerCase(Locale.ROOT);
+        boolean enable;
+        if ("on".equals(mode) || "enable".equals(mode) || "true".equals(mode)) {
+            enable = true;
+        } else if ("off".equals(mode) || "disable".equals(mode) || "false".equals(mode)) {
+            enable = false;
+        } else {
+            throw new CommandInvalidTypeException(args.consumed(), "on or off");
+        }
+        String saveError = runtime.setSafetyEnabled(enable);
+        if (saveError != null) {
+            logDirect("Macaloton safety updated in memory (" + (enable ? "on" : "off") + "), but config save failed: " + saveError, ChatFormatting.YELLOW);
+        } else {
+            logDirect("Macaloton safety " + (enable ? "enabled" : "disabled") + " and saved.");
         }
     }
 
@@ -211,6 +269,11 @@ public class MacalotonCommand extends Command {
                     .filterPrefix(args.getString())
                     .stream();
         }
+        if (args.hasExactly(2) && "safety".equalsIgnoreCase(args.getString())) {
+            return new TabCompleteHelper(new String[]{"on", "off"})
+                    .filterPrefix(args.getString())
+                    .stream();
+        }
         return Stream.empty();
     }
 
@@ -227,7 +290,8 @@ public class MacalotonCommand extends Command {
                 "",
                 "Usage:",
                 "> macaloton [help] - Show Macaloton command overview",
-                "> macaloton status - Show pathing, LLM router, and provider health",
+                "> macaloton status - Show pathing, safety, LLM router, and provider health",
+                "> macaloton safety [on|off] - Show or toggle command guardrails & survival failsafes",
                 "> macaloton reload - Reload config/macaloton/config.json and secrets.json",
                 "> macaloton version - Show Macaloton version info",
                 "> macaloton commands [cmd] - List Baritone/Macaloton commands",

@@ -19,6 +19,11 @@ package baritone.macaloton;
 
 import baritone.Baritone;
 import baritone.api.event.events.ChatEvent;
+import baritone.api.event.events.TickEvent;
+import baritone.api.event.events.WorldEvent;
+import baritone.api.event.events.type.EventState;
+import baritone.api.event.listener.AbstractGameEventListener;
+import baritone.api.event.listener.IGameEventListener;
 import baritone.api.pathing.goals.Goal;
 import baritone.api.process.IBaritoneProcess;
 import baritone.api.utils.Helper;
@@ -26,16 +31,25 @@ import baritone.macaloton.config.MacalotonConfig;
 import baritone.macaloton.config.MacalotonConfigManager;
 import baritone.macaloton.llm.LlmCommandPlan;
 import baritone.macaloton.llm.LlmRouter;
+import baritone.macaloton.safety.CommandGuardrail;
+import baritone.macaloton.safety.SafetyMonitor;
+import baritone.macaloton.safety.SurvivalFailsafe;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.chat.Component;
 
+import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static baritone.api.command.IBaritoneChatControl.FORCE_COMMAND_PREFIX;
 
@@ -51,6 +65,8 @@ public class MacalotonRuntime {
     private final Minecraft mc;
     private final MacalotonConfigManager configManager;
     private final LlmRouter llmRouter;
+    private final SafetyMonitor safetyMonitor = new SafetyMonitor();
+    private final AtomicBoolean disconnectInFlight = new AtomicBoolean(false);
     private final Map<String, Long> recentOutgoingReplies = new ConcurrentHashMap<>();
 
     public MacalotonRuntime(Baritone baritone, Minecraft mc, Path gameDir) {
@@ -69,10 +85,84 @@ public class MacalotonRuntime {
         return llmRouter;
     }
 
+    public SafetyMonitor getSafetyMonitor() {
+        return safetyMonitor;
+    }
+
+    public IGameEventListener createGameEventListener() {
+        return new AbstractGameEventListener() {
+            @Override
+            public void onTick(TickEvent event) {
+                if (event.getType() == TickEvent.Type.IN) {
+                    evaluateSurvivalFailsafe();
+                }
+            }
+
+            @Override
+            public void onWorldEvent(WorldEvent event) {
+                if (event.getState() == EventState.POST) {
+                    disconnectInFlight.set(false);
+                }
+            }
+        };
+    }
+
     public void reloadConfig() {
         this.llmRouter.bumpGeneration();
         this.configManager.loadOrCreate();
         this.llmRouter.resetHealthForReload();
+    }
+
+    public String setSafetyEnabled(boolean enabled) {
+        MacalotonConfig cfg = this.configManager.getConfig();
+        cfg.setSafetyEnabled(enabled);
+        try {
+            this.configManager.saveConfig(cfg);
+        } catch (IOException e) {
+            return e.getMessage();
+        }
+        return null;
+    }
+
+    private void evaluateSurvivalFailsafe() {
+        LocalPlayer player = this.mc.player;
+        ClientLevel level = this.mc.level;
+        if (player == null || level == null || player.isDeadOrDying() || this.disconnectInFlight.get()) {
+            return;
+        }
+        SurvivalFailsafe.PlayerSnapshot snapshot = new SurvivalFailsafe.PlayerSnapshot(
+                player.getHealth(),
+                player.getFoodData().getFoodLevel(),
+                player.isInLava(),
+                player.getY(),
+                level.getMinY(),
+                player.isCreative() || player.isSpectator()
+        );
+        Optional<String> trigger = SurvivalFailsafe.evaluate(snapshot, this.configManager.getConfig());
+        trigger.ifPresent(this::triggerEmergencyDisconnect);
+    }
+
+    private void triggerEmergencyDisconnect(String reason) {
+        if (!this.disconnectInFlight.compareAndSet(false, true)) {
+            return;
+        }
+        this.safetyMonitor.recordFailsafeTrigger(reason);
+        Runnable action = () -> performEmergencyDisconnect(reason);
+        if (this.mc.isSameThread()) {
+            action.run();
+        } else {
+            this.mc.execute(action);
+        }
+    }
+
+    private void performEmergencyDisconnect(String reason) {
+        this.llmRouter.bumpGeneration();
+        this.baritone.getPathingBehavior().cancelEverything();
+        this.baritone.getInputOverrideHandler().clearAllKeys();
+        Helper.HELPER.logDirect("Macaloton safety disconnect: " + reason, ChatFormatting.RED);
+        if (this.mc.level != null) {
+            this.mc.disconnectFromWorld(Component.literal("[Macaloton Safety] " + reason));
+        }
     }
 
     /**
@@ -114,12 +204,28 @@ public class MacalotonRuntime {
         if (plan == null) {
             return;
         }
+        MacalotonConfig cfg = this.configManager.getConfig();
+        List<String> blocked = new ArrayList<>();
         for (String command : plan.getCommands()) {
-            if (command != null && !command.isBlank()) {
-                this.baritone.getGameEventHandler().onSendChatMessage(new ChatEvent(FORCE_COMMAND_PREFIX + command));
+            if (command == null || command.isBlank()) {
+                continue;
+            }
+            CommandGuardrail.Decision decision = CommandGuardrail.evaluate(command, cfg);
+            if (decision.allowed()) {
+                this.baritone.getGameEventHandler().onSendChatMessage(new ChatEvent(FORCE_COMMAND_PREFIX + decision.normalizedCommand()));
+            } else {
+                this.safetyMonitor.recordBlockedCommand(command, decision.reason());
+                blocked.add(decision.normalizedCommand().isEmpty() ? command : decision.normalizedCommand());
+                Helper.HELPER.logDirect("Blocked unsafe LLM command '" + command + "': " + decision.reason(), ChatFormatting.YELLOW);
             }
         }
-        if (!plan.getReply().isBlank()) {
+        if (!blocked.isEmpty()) {
+            String warning = "Blocked unsafe command(s): " + String.join(", ", blocked);
+            if (!plan.getReply().isBlank()) {
+                warning = warning + " | " + plan.getReply();
+            }
+            sendWhisperReply(ownerSender, warning);
+        } else if (!plan.getReply().isBlank()) {
             sendWhisperReply(ownerSender, plan.getReply());
         }
     }

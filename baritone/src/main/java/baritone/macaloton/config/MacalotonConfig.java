@@ -55,6 +55,43 @@ public class MacalotonConfig {
     @SerializedName("providers")
     private List<ProviderConfig> providers = new ArrayList<>();
 
+    @SerializedName("safetyEnabled")
+    private boolean safetyEnabled = true;
+
+    @SerializedName("allowedCommandPrefixes")
+    private List<String> allowedCommandPrefixes = new ArrayList<>(defaultAllowedCommandPrefixes());
+
+    @SerializedName("blockedCommands")
+    private List<String> blockedCommands = new ArrayList<>(defaultBlockedCommands());
+
+    @SerializedName("minHealthThreshold")
+    private double minHealthThreshold = 6.0;
+
+    @SerializedName("minFoodThreshold")
+    private int minFoodThreshold = 4;
+
+    @SerializedName("emergencyDisconnectOnVoidOrLava")
+    private boolean emergencyDisconnectOnVoidOrLava = true;
+
+    public static List<String> defaultAllowedCommandPrefixes() {
+        return Arrays.asList(
+                "goto", "mine", "farm", "follow", "pickup", "explore",
+                "build", "litematica", "come", "axis", "tunnel", "surface",
+                "thisway", "goal", "path", "stop", "cancel", "pause",
+                "resume", "paused", "eta", "status", "help", "waypoints",
+                "find", "sel", "elytra", "macaloton status", "macaloton stop",
+                "macaloton help", "macaloton version", "macaloton commands"
+        );
+    }
+
+    public static List<String> defaultBlockedCommands() {
+        return Arrays.asList(
+                "set", "reset", "repack", "saveall", "reloadall",
+                "blacklist", "click", "macaloton reload", "macaloton safety",
+                "op", "deop", "ban", "kick", "give", "gamemode", "tp", "kill", "clear"
+        );
+    }
+
     public static MacalotonConfig createDefault() {
         MacalotonConfig config = new MacalotonConfig();
         config.providers = new ArrayList<>(Arrays.asList(
@@ -112,5 +149,53 @@ public class MacalotonConfig {
 
     public void setProviders(List<ProviderConfig> providers) {
         this.providers = providers == null ? new ArrayList<>() : new ArrayList<>(providers);
+    }
+
+    public boolean isSafetyEnabled() {
+        return safetyEnabled;
+    }
+
+    public void setSafetyEnabled(boolean safetyEnabled) {
+        this.safetyEnabled = safetyEnabled;
+    }
+
+    public List<String> getAllowedCommandPrefixes() {
+        return allowedCommandPrefixes == null ? Collections.emptyList() : Collections.unmodifiableList(allowedCommandPrefixes);
+    }
+
+    public void setAllowedCommandPrefixes(List<String> allowedCommandPrefixes) {
+        this.allowedCommandPrefixes = allowedCommandPrefixes == null ? new ArrayList<>() : new ArrayList<>(allowedCommandPrefixes);
+    }
+
+    public List<String> getBlockedCommands() {
+        return blockedCommands == null ? Collections.emptyList() : Collections.unmodifiableList(blockedCommands);
+    }
+
+    public void setBlockedCommands(List<String> blockedCommands) {
+        this.blockedCommands = blockedCommands == null ? new ArrayList<>() : new ArrayList<>(blockedCommands);
+    }
+
+    public double getMinHealthThreshold() {
+        return minHealthThreshold;
+    }
+
+    public void setMinHealthThreshold(double minHealthThreshold) {
+        this.minHealthThreshold = minHealthThreshold;
+    }
+
+    public int getMinFoodThreshold() {
+        return minFoodThreshold;
+    }
+
+    public void setMinFoodThreshold(int minFoodThreshold) {
+        this.minFoodThreshold = minFoodThreshold;
+    }
+
+    public boolean isEmergencyDisconnectOnVoidOrLava() {
+        return emergencyDisconnectOnVoidOrLava;
+    }
+
+    public void setEmergencyDisconnectOnVoidOrLava(boolean emergencyDisconnectOnVoidOrLava) {
+        this.emergencyDisconnectOnVoidOrLava = emergencyDisconnectOnVoidOrLava;
     }
 }

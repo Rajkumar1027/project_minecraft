@@ -148,6 +148,7 @@ public class Baritone implements IBaritone {
         this.selectionManager = new SelectionManager(this);
         this.commandManager = new CommandManager(this);
         this.macalotonRuntime = new MacalotonRuntime(this, mc, mc.gameDirectory.toPath());
+        this.gameEventHandler.registerEventListener(this.macalotonRuntime.createGameEventListener());
     }
 
     public void registerBehavior(IBehavior behavior) {
