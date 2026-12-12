@@ -422,7 +422,7 @@ public final class Settings {
     /**
      * How many degrees to randomize the yaw every tick. Set to 0 to disable
      */
-    public final Setting<Double> randomLooking113 = new Setting<>(2d);
+    public final Setting<Double> randomLooking113 = new Setting<>(0d);
 
     /**
      * Block reach distance
@@ -438,7 +438,7 @@ public final class Settings {
     /**
      * How many degrees to randomize the pitch and yaw every tick. Set to 0 to disable
      */
-    public final Setting<Double> randomLooking = new Setting<>(0.01d);
+    public final Setting<Double> randomLooking = new Setting<>(0d);
 
     /**
      * This is the big A* setting.
@@ -778,7 +778,7 @@ public final class Settings {
     /**
      * Move without having to force the client-sided rotations
      */
-    public final Setting<Boolean> freeLook = new Setting<>(true);
+    public final Setting<Boolean> freeLook = new Setting<>(false);
 
     /**
      * Break and place blocks without having to force the client-sided rotations. Requires {@link #freeLook}.
@@ -793,7 +793,7 @@ public final class Settings {
     /**
      * Forces the client-sided yaw rotation to an average of the last {@link #smoothLookTicks} of server-sided rotations.
      */
-    public final Setting<Boolean> smoothLook = new Setting<>(false);
+    public final Setting<Boolean> smoothLook = new Setting<>(true);
 
     /**
      * Same as {@link #smoothLook} but for elytra flying.
@@ -803,7 +803,7 @@ public final class Settings {
     /**
      * The number of ticks to average across for {@link #smoothLook};
      */
-    public final Setting<Integer> smoothLookTicks = new Setting<>(5);
+    public final Setting<Integer> smoothLookTicks = new Setting<>(10);
 
     /**
      * When true, the player will remain with its existing look direction as often as possible.
