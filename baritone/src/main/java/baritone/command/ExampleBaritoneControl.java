@@ -33,6 +33,7 @@ import baritone.api.utils.SettingsUtil;
 import baritone.behavior.Behavior;
 import baritone.command.argument.ArgConsumer;
 import baritone.command.argument.CommandArguments;
+import baritone.command.defaults.MacalotonCommand;
 import baritone.command.manager.CommandManager;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.ClickEvent;
@@ -143,15 +144,22 @@ public class ExampleBaritoneControl extends Behavior implements Helper {
 
     @Override
     public void onPreTabComplete(TabCompleteEvent event) {
+        String prefix = event.prefix;
+        if (MacalotonCommand.isSlashCommandPrefix(prefix)) {
+            completeWithPrefix("/", prefix.substring(1), event);
+            return;
+        }
         if (!settings.prefixControl.value) {
             return;
         }
-        String prefix = event.prefix;
         String commandPrefix = settings.prefix.value;
         if (!prefix.startsWith(commandPrefix)) {
             return;
         }
-        String msg = prefix.substring(commandPrefix.length());
+        completeWithPrefix(commandPrefix, prefix.substring(commandPrefix.length()), event);
+    }
+
+    private void completeWithPrefix(String commandPrefix, String msg, TabCompleteEvent event) {
         List<ICommandArgument> args = CommandArguments.from(msg, true);
         Stream<String> stream = tabComplete(msg);
         if (args.size() == 1) {

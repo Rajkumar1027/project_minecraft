@@ -26,6 +26,7 @@ import baritone.api.event.events.ChunkEvent;
 import baritone.api.event.events.type.EventState;
 import baritone.api.utils.Pair;
 import baritone.cache.CachedChunk;
+import baritone.command.defaults.MacalotonCommand;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -43,6 +44,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.ArrayList;
 import java.util.List;
+
+import static baritone.api.command.IBaritoneChatControl.FORCE_COMMAND_PREFIX;
 
 /**
  * @author Brady
@@ -85,7 +88,23 @@ public abstract class MixinClientPlayNetHandler extends ClientCommonPacketListen
             cancellable = true
     )
     private void sendChatMessage(String string, CallbackInfo ci) {
-        ChatEvent event = new ChatEvent(string);
+        dispatchChatEvent(string, ci);
+    }
+
+    @Inject(
+            method = "sendCommand(Ljava/lang/String;)V",
+            at = @At("HEAD"),
+            cancellable = true
+    )
+    private void sendSlashCommand(String command, CallbackInfo ci) {
+        if (!MacalotonCommand.isRootCommand(command)) {
+            return;
+        }
+        dispatchChatEvent(FORCE_COMMAND_PREFIX + command.trim(), ci);
+    }
+
+    private void dispatchChatEvent(String message, CallbackInfo ci) {
+        ChatEvent event = new ChatEvent(message);
         IBaritone baritone = BaritoneAPI.getProvider().getBaritoneForPlayer(this.minecraft.player);
         if (baritone == null) {
             return;

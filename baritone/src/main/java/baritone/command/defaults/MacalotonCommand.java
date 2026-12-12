@@ -1,0 +1,177 @@
+/*
+ * This file is part of Baritone.
+ *
+ * Baritone is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * Baritone is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with Baritone.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package baritone.command.defaults;
+
+import baritone.api.IBaritone;
+import baritone.api.command.Command;
+import baritone.api.command.argument.IArgConsumer;
+import baritone.api.command.exception.CommandException;
+import baritone.api.command.exception.CommandInvalidTypeException;
+import baritone.api.command.helpers.TabCompleteHelper;
+import baritone.api.pathing.goals.Goal;
+import baritone.api.process.IBaritoneProcess;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.MutableComponent;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.stream.Stream;
+
+import static baritone.api.command.IBaritoneChatControl.FORCE_COMMAND_PREFIX;
+
+/**
+ * Root command namespace ({@code #macaloton} / {@code /macaloton}) for Macaloton controls.
+ */
+public class MacalotonCommand extends Command {
+
+    public static final String ROOT_NAME = "macaloton";
+    private static final List<String> SUBCOMMANDS = Arrays.asList("help", "status", "version", "commands", "stop");
+
+    public MacalotonCommand(IBaritone baritone) {
+        super(baritone, ROOT_NAME);
+    }
+
+    /**
+     * Returns true when {@code commandWithoutLeadingSlash} targets the {@code macaloton} root command.
+     */
+    public static boolean isRootCommand(String commandWithoutLeadingSlash) {
+        if (commandWithoutLeadingSlash == null) {
+            return false;
+        }
+        String trimmed = commandWithoutLeadingSlash.trim();
+        if (trimmed.equalsIgnoreCase(ROOT_NAME)) {
+            return true;
+        }
+        return trimmed.length() > ROOT_NAME.length()
+                && trimmed.regionMatches(true, 0, ROOT_NAME, 0, ROOT_NAME.length())
+                && Character.isWhitespace(trimmed.charAt(ROOT_NAME.length()));
+    }
+
+    /**
+     * Returns true when a chat box input prefix is {@code /macaloton} or {@code /macaloton ...}.
+     */
+    public static boolean isSlashCommandPrefix(String inputPrefix) {
+        if (inputPrefix == null || !inputPrefix.startsWith("/")) {
+            return false;
+        }
+        return isRootCommand(inputPrefix.substring(1));
+    }
+
+    @Override
+    public void execute(String label, IArgConsumer args) throws CommandException {
+        String subcommand = args.hasAny() ? args.getString().toLowerCase(Locale.ROOT) : "help";
+        switch (subcommand) {
+            case "help":
+                args.requireMax(0);
+                logHelp(label);
+                break;
+            case "status":
+                args.requireMax(0);
+                logStatus();
+                break;
+            case "version":
+                args.requireMax(0);
+                logVersion();
+                break;
+            case "commands":
+                args.requireMax(1);
+                String helpTarget = args.hasAny() ? "help " + args.getString() : "help";
+                this.baritone.getCommandManager().execute(helpTarget);
+                break;
+            case "stop":
+                args.requireMax(0);
+                this.baritone.getPathingBehavior().cancelEverything();
+                logDirect("Macaloton stopped active pathing.");
+                break;
+            default:
+                throw new CommandInvalidTypeException(args.consumed(), "one of: " + String.join(", ", SUBCOMMANDS));
+        }
+    }
+
+    private void logHelp(String label) {
+        logDirect("Macaloton commands (#macaloton or /macaloton):");
+        logSubcommandLine(label, "status", "Show active process, goal, and pathing state");
+        logSubcommandLine(label, "version", "Show Macaloton and Minecraft target version");
+        logSubcommandLine(label, "commands", "List all Baritone/Macaloton commands");
+        logSubcommandLine(label, "stop", "Cancel active pathing and processes");
+        logSubcommandLine(label, "help", "Show this Macaloton command overview");
+    }
+
+    private void logSubcommandLine(String label, String subcommand, String description) {
+        MutableComponent line = Component.literal("  " + subcommand);
+        line.setStyle(line.getStyle().withColor(ChatFormatting.WHITE));
+        MutableComponent desc = Component.literal(" - " + description);
+        desc.setStyle(desc.getStyle().withColor(ChatFormatting.DARK_GRAY));
+        line.append(desc);
+        line.setStyle(line.getStyle()
+                .withHoverEvent(new HoverEvent.ShowText(Component.literal("Click to run " + label + " " + subcommand)))
+                .withClickEvent(new ClickEvent.RunCommand(FORCE_COMMAND_PREFIX + label + " " + subcommand)));
+        logDirect(line);
+    }
+
+    private void logStatus() {
+        Optional<IBaritoneProcess> active = this.baritone.getPathingControlManager().mostRecentInControl();
+        Goal goal = this.baritone.getPathingBehavior().getGoal();
+        boolean pathing = this.baritone.getPathingBehavior().isPathing();
+        logDirect("Macaloton Status (MC 26.2 / Fabric):");
+        logDirect("  Pathing: " + (pathing ? "active" : "idle"));
+        logDirect("  Process: " + active.map(IBaritoneProcess::displayName).orElse("none"));
+        logDirect("  Goal: " + (goal != null ? goal.toString() : "none"));
+    }
+
+    private void logVersion() {
+        String version = getClass().getPackage().getImplementationVersion();
+        String displayVersion = version != null ? version : "0.1.0+mc26.2 (dev)";
+        logDirect("Macaloton v" + displayVersion + " (MC 26.2, built on Baritone)");
+    }
+
+    @Override
+    public Stream<String> tabComplete(String label, IArgConsumer args) throws CommandException {
+        if (args.hasExactlyOne()) {
+            return new TabCompleteHelper(SUBCOMMANDS)
+                    .filterPrefix(args.getString())
+                    .stream();
+        }
+        return Stream.empty();
+    }
+
+    @Override
+    public String getShortDesc() {
+        return "Macaloton agent controls (#macaloton / /macaloton)";
+    }
+
+    @Override
+    public List<String> getLongDesc() {
+        return Arrays.asList(
+                "Root command namespace for Macaloton agent controls.",
+                "Can be invoked using either #macaloton or /macaloton.",
+                "",
+                "Usage:",
+                "> macaloton [help] - Show Macaloton command overview",
+                "> macaloton status - Show current pathing/process/goal state",
+                "> macaloton version - Show Macaloton version info",
+                "> macaloton commands [cmd] - List Baritone/Macaloton commands",
+                "> macaloton stop - Cancel active pathing and processes"
+        );
+    }
+}

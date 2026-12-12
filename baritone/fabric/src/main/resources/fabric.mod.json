@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "id": "baritone",
+  "id": "macaloton",
   "version": "${version}",
 
-  "name": "Baritone",
-  "description": "Google Maps for Blockgame",
+  "name": "Macaloton",
+  "description": "Autonomous Fabric 26.2 Minecraft agent built on Baritone",
   "authors": [
-    "leijurv", "Brady"
+    "Macaloton", "leijurv", "Brady"
   ],
   "contact": {
     "homepage": "https://github.com/cabaletta/baritone",
