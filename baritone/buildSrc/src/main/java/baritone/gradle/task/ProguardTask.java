@@ -178,7 +178,7 @@ public class ProguardTask extends BaritoneGradleTask {
 
     private void addJdkLibraryJars(List<String> template, int insertIndex) throws IOException {
         Path javaHome = getJavaLauncherForProguard().getMetadata().getInstallationPath().getAsFile().toPath();
-        List<String> modules = List.of("java.base", "java.desktop", "jdk.unsupported");
+        List<String> modules = List.of("java.base", "java.desktop", "java.net.http", "jdk.unsupported");
         if (Files.isDirectory(javaHome.resolve("jmods"))) {
             for (int i = 0; i < modules.size(); i++) {
                 template.add(insertIndex + i, "-libraryjars  <java.home>/jmods/" + modules.get(i) + ".jmod(!**.jar;!module-info.class)");

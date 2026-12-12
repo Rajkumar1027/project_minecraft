@@ -47,6 +47,10 @@
 # need to keep mixin names
 -keep class baritone.launch.** { *; }
 
+# Macaloton config and LLM DTOs use Gson reflection
+-keep class baritone.macaloton.config.** { *; }
+-keep class baritone.macaloton.llm.dto.** { *; }
+
 #try to keep usage of schematica in separate classes
 -keep class baritone.utils.schematic.schematica.**
 -keep class baritone.utils.schematic.litematica.**

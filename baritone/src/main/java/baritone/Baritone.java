@@ -29,6 +29,7 @@ import baritone.behavior.*;
 import baritone.cache.WorldProvider;
 import baritone.command.manager.CommandManager;
 import baritone.event.GameEventHandler;
+import baritone.macaloton.MacalotonRuntime;
 import baritone.process.*;
 import baritone.selection.SelectionManager;
 import baritone.utils.BlockStateInterface;
@@ -103,6 +104,7 @@ public class Baritone implements IBaritone {
 
     private final IPlayerContext playerContext;
     private final WorldProvider worldProvider;
+    private final MacalotonRuntime macalotonRuntime;
 
     public BlockStateInterface bsi;
 
@@ -145,6 +147,7 @@ public class Baritone implements IBaritone {
         this.worldProvider = new WorldProvider(this);
         this.selectionManager = new SelectionManager(this);
         this.commandManager = new CommandManager(this);
+        this.macalotonRuntime = new MacalotonRuntime(this, mc, mc.gameDirectory.toPath());
     }
 
     public void registerBehavior(IBehavior behavior) {
@@ -268,6 +271,10 @@ public class Baritone implements IBaritone {
 
     public Path getDirectory() {
         return this.directory;
+    }
+
+    public MacalotonRuntime getMacalotonRuntime() {
+        return this.macalotonRuntime;
     }
 
     public static Settings settings() {

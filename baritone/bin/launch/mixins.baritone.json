@@ -9,6 +9,7 @@
   },
   "client": [
     "MixinBlockStateBase",
+    "MixinChatListener",
     "MixinChunkArray",
     "MixinClientChunkProvider",
     "MixinClientPlayerEntity",

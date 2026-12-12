@@ -17,6 +17,7 @@
 
 package baritone.command.defaults;
 
+import baritone.Baritone;
 import baritone.api.IBaritone;
 import baritone.api.command.Command;
 import baritone.api.command.argument.IArgConsumer;
@@ -25,6 +26,11 @@ import baritone.api.command.exception.CommandInvalidTypeException;
 import baritone.api.command.helpers.TabCompleteHelper;
 import baritone.api.pathing.goals.Goal;
 import baritone.api.process.IBaritoneProcess;
+import baritone.macaloton.MacalotonRuntime;
+import baritone.macaloton.config.MacalotonConfig;
+import baritone.macaloton.config.MacalotonConfigManager;
+import baritone.macaloton.llm.LlmRouter;
+import baritone.macaloton.llm.ProviderHealth;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -45,7 +51,7 @@ import static baritone.api.command.IBaritoneChatControl.FORCE_COMMAND_PREFIX;
 public class MacalotonCommand extends Command {
 
     public static final String ROOT_NAME = "macaloton";
-    private static final List<String> SUBCOMMANDS = Arrays.asList("help", "status", "version", "commands", "stop");
+    private static final List<String> SUBCOMMANDS = Arrays.asList("help", "status", "reload", "version", "commands", "stop");
 
     public MacalotonCommand(IBaritone baritone) {
         super(baritone, ROOT_NAME);
@@ -89,6 +95,10 @@ public class MacalotonCommand extends Command {
                 args.requireMax(0);
                 logStatus();
                 break;
+            case "reload":
+                args.requireMax(0);
+                handleReload();
+                break;
             case "version":
                 args.requireMax(0);
                 logVersion();
@@ -110,7 +120,8 @@ public class MacalotonCommand extends Command {
 
     private void logHelp(String label) {
         logDirect("Macaloton commands (#macaloton or /macaloton):");
-        logSubcommandLine(label, "status", "Show active process, goal, and pathing state");
+        logSubcommandLine(label, "status", "Show pathing, LLM router, and provider health");
+        logSubcommandLine(label, "reload", "Reload config/macaloton/config.json and secrets.json");
         logSubcommandLine(label, "version", "Show Macaloton and Minecraft target version");
         logSubcommandLine(label, "commands", "List all Baritone/Macaloton commands");
         logSubcommandLine(label, "stop", "Cancel active pathing and processes");
@@ -137,6 +148,54 @@ public class MacalotonCommand extends Command {
         logDirect("  Pathing: " + (pathing ? "active" : "idle"));
         logDirect("  Process: " + active.map(IBaritoneProcess::displayName).orElse("none"));
         logDirect("  Goal: " + (goal != null ? goal.toString() : "none"));
+
+        if (this.baritone instanceof Baritone impl) {
+            MacalotonRuntime runtime = impl.getMacalotonRuntime();
+            MacalotonConfigManager cfgMgr = runtime.getConfigManager();
+            MacalotonConfig cfg = cfgMgr.getConfig();
+            LlmRouter router = runtime.getLlmRouter();
+
+            logDirect("  Whisper Router: " + (cfg.isWhisperRouterEnabled() ? "enabled" : "disabled")
+                    + " | owners=" + cfg.getOwnerUsernames().size()
+                    + " | gen=" + router.getCurrentGenerationId()
+                    + " | failovers=" + router.getTotalFailovers()
+                    + " | superseded=" + router.getSupersededCount());
+            String activeProvider = router.getActiveProviderName();
+            logDirect("  Active Provider: " + (activeProvider != null ? activeProvider : "none"));
+            if (cfgMgr.getLastLoadError() != null) {
+                logDirect("  Config Error: " + cfgMgr.getLastLoadError(), ChatFormatting.RED);
+            }
+            List<ProviderHealth.Snapshot> providers = router.getHealthSnapshots();
+            if (providers.isEmpty()) {
+                logDirect("  Providers: none enabled");
+            } else {
+                for (ProviderHealth.Snapshot snap : providers) {
+                    String tag = snap.active() ? "*" : "-";
+                    String errPart = snap.lastError() != null ? ", err=" + snap.lastError() : "";
+                    logDirect(String.format("  %s %s [%s]: req=%d ok=%d fail=%d http=%d %dms%s",
+                            tag, snap.name(), snap.model(), snap.requests(), snap.successes(),
+                            snap.failures(), snap.lastHttpStatus(), snap.lastLatencyMs(), errPart));
+                }
+            }
+        }
+    }
+
+    private void handleReload() {
+        if (!(this.baritone instanceof Baritone impl)) {
+            logDirect("Macaloton runtime is unavailable on this IBaritone instance.", ChatFormatting.RED);
+            return;
+        }
+        MacalotonRuntime runtime = impl.getMacalotonRuntime();
+        runtime.reloadConfig();
+        MacalotonConfigManager cfgMgr = runtime.getConfigManager();
+        if (cfgMgr.getLastLoadError() != null) {
+            logDirect("Macaloton config reload failed: " + cfgMgr.getLastLoadError(), ChatFormatting.RED);
+            return;
+        }
+        MacalotonConfig cfg = cfgMgr.getConfig();
+        long enabledProviders = cfg.getProviders().stream().filter(p -> p != null && p.isEnabled()).count();
+        logDirect(String.format("Macaloton config reloaded (%d enabled providers, %d owners, gen=%d).",
+                enabledProviders, cfg.getOwnerUsernames().size(), runtime.getLlmRouter().getCurrentGenerationId()));
     }
 
     private void logVersion() {
@@ -168,7 +227,8 @@ public class MacalotonCommand extends Command {
                 "",
                 "Usage:",
                 "> macaloton [help] - Show Macaloton command overview",
-                "> macaloton status - Show current pathing/process/goal state",
+                "> macaloton status - Show pathing, LLM router, and provider health",
+                "> macaloton reload - Reload config/macaloton/config.json and secrets.json",
                 "> macaloton version - Show Macaloton version info",
                 "> macaloton commands [cmd] - List Baritone/Macaloton commands",
                 "> macaloton stop - Cancel active pathing and processes"
