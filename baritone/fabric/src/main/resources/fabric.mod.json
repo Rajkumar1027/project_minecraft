@@ -4,7 +4,7 @@
   "version": "${version}",
 
   "name": "Macaloton",
-  "description": "Autonomous Fabric 26.2 Minecraft agent built on Baritone",
+  "description": "Autonomous Fabric 26.2 Minecraft agent (based on Baritone, LGPL-3.0)",
   "authors": [
     "Macaloton", "leijurv", "Brady"
   ],
@@ -15,13 +15,13 @@
   },
 
   "license": "LGPL-3.0",
-  "icon": "assets/baritone/icon.png",
+  "icon": "assets/macaloton/icon.png",
 
   "environment": "*",
   "entrypoints": {
   },
   "mixins": [
-      "mixins.baritone.json"
+      "mixins.macaloton.json"
   ],
   "depends": {
     "fabricloader": ">=0.19.3",

@@ -1,0 +1,68 @@
+/*
+ * This file is part of Baritone.
+ *
+ * Baritone is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * Baritone is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with Baritone.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package macaloton.whisper;
+
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Extracts sender and message body from system-chat whisper lines when servers
+ * format {@code /w} or {@code /msg} via plugin system messages instead of {@code MSG_COMMAND_INCOMING}.
+ */
+public final class WhisperParser {
+
+    private static final Pattern VANILLA_WHISPER = Pattern.compile("^([A-Za-z0-9_]{1,16}) whispers to you: (.+)$");
+    private static final Pattern BRACKET_ARROW = Pattern.compile("^\\[([A-Za-z0-9_]{1,16}) -> ([^\\]]+)] (.+)$");
+    private static final Pattern FROM_PREFIX = Pattern.compile("^From ([A-Za-z0-9_]{1,16}): (.+)$");
+    private static final Pattern FORMATTING_CODES = Pattern.compile("§.");
+
+    private WhisperParser() {
+    }
+
+    public record IncomingWhisper(String sender, String message) {
+    }
+
+    public static IncomingWhisper parseSystemWhisper(String rawText, String localPlayerName) {
+        if (rawText == null || rawText.isBlank()) {
+            return null;
+        }
+        String clean = FORMATTING_CODES.matcher(rawText).replaceAll("").trim();
+
+        Matcher vanilla = VANILLA_WHISPER.matcher(clean);
+        if (vanilla.matches()) {
+            return new IncomingWhisper(vanilla.group(1), vanilla.group(2).trim());
+        }
+
+        Matcher bracket = BRACKET_ARROW.matcher(clean);
+        if (bracket.matches()) {
+            String target = bracket.group(2).trim();
+            if ("me".equalsIgnoreCase(target)
+                    || "you".equalsIgnoreCase(target)
+                    || (localPlayerName != null && !localPlayerName.isBlank() && localPlayerName.equalsIgnoreCase(target))) {
+                return new IncomingWhisper(bracket.group(1), bracket.group(3).trim());
+            }
+        }
+
+        Matcher from = FROM_PREFIX.matcher(clean);
+        if (from.matches()) {
+            return new IncomingWhisper(from.group(1), from.group(2).trim());
+        }
+
+        return null;
+    }
+}

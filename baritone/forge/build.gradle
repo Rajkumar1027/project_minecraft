@@ -15,8 +15,8 @@
  * along with Baritone.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import baritone.gradle.task.CreateDistTask
-import baritone.gradle.task.ProguardTask
+import macaloton.gradle.task.CreateDistTask
+import macaloton.gradle.task.ProguardTask
 
 plugins {
     id "com.github.johnrengelman.shadow" version "8.1.1"
@@ -29,13 +29,13 @@ base {
 unimined.minecraft {
     minecraftForge {
         loader project.forge_version
-        mixinConfig ["mixins.baritone.json"]
+        mixinConfig ["mixins.macaloton.json"]
     }
 }
 
 //loom {
 //    forge {
-//        mixinConfig 'mixins.baritone.json'
+//        mixinConfig 'mixins.macaloton.json'
 //    }
 //}
 
@@ -80,10 +80,10 @@ jar {
 
     manifest {
         attributes(
-                'MixinConfigs': 'mixins.baritone.json',
-                "MixinConnector": "baritone.launch.BaritoneMixinConnector",
+                'MixinConfigs': 'mixins.macaloton.json',
+                "MixinConnector": "macaloton.launch.MacalotonMixinConnector",
 
-                'Implementation-Title': 'Baritone',
+                'Implementation-Title': 'Macaloton',
                 'Implementation-Version': version,
         )
     }
