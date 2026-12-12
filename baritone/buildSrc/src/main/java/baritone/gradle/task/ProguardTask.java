@@ -31,14 +31,20 @@ import xyz.wagyourtail.unimined.api.minecraft.MinecraftConfig;
 import java.io.File;
 import java.io.IOException;
 import java.net.URI;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
 
 /**
  * @author Brady
@@ -130,9 +136,7 @@ public class ProguardTask extends BaritoneGradleTask {
         template.add(0, "-injars '" + this.artifactPath.toString() + "'");
         template.add(1, "-outjars '" + this.getTemporaryFile(PROGUARD_EXPORT_PATH) + "'");
 
-        template.add(2, "-libraryjars  <java.home>/jmods/java.base.jmod(!**.jar;!module-info.class)");
-        template.add(3, "-libraryjars  <java.home>/jmods/java.desktop.jmod(!**.jar;!module-info.class)");
-        template.add(4, "-libraryjars  <java.home>/jmods/jdk.unsupported.jmod(!**.jar;!module-info.class)");
+        addJdkLibraryJars(template, 2);
 
         {
             final Stream<File> libraries;
@@ -170,6 +174,61 @@ public class ProguardTask extends BaritoneGradleTask {
         standalone.removeIf(s -> s.contains("# this is the keep api"));
         standalone.add(2, "-printmapping " + new File(this.getRootRelativeFile(PROGUARD_MAPPING_DIR).toFile(), "mappings-" + addCompTypeFirst("standalone.txt")));
         Files.write(getTemporaryFile(compType + PROGUARD_STANDALONE_CONFIG), standalone);
+    }
+
+    private void addJdkLibraryJars(List<String> template, int insertIndex) throws IOException {
+        Path javaHome = getJavaLauncherForProguard().getMetadata().getInstallationPath().getAsFile().toPath();
+        List<String> modules = List.of("java.base", "java.desktop", "jdk.unsupported");
+        if (Files.isDirectory(javaHome.resolve("jmods"))) {
+            for (int i = 0; i < modules.size(); i++) {
+                template.add(insertIndex + i, "-libraryjars  <java.home>/jmods/" + modules.get(i) + ".jmod(!**.jar;!module-info.class)");
+            }
+            return;
+        }
+
+        // JMOD-less JDKs (e.g. JEP 493 Temurin 25 builds) store modules in lib/modules; extract needed classes from jrt:/
+        Path currentHome = Path.of(System.getProperty("java.home"));
+        if (Files.isSameFile(javaHome, currentHome)) {
+            FileSystem jrtFs = FileSystems.getFileSystem(URI.create("jrt:/"));
+            addExtractedJrtJars(jrtFs, modules, template, insertIndex);
+        } else {
+            URL jrtFsJar = javaHome.resolve("lib/jrt-fs.jar").toUri().toURL();
+            try (URLClassLoader loader = new URLClassLoader(new URL[]{jrtFsJar}, null);
+                 FileSystem jrtFs = FileSystems.newFileSystem(URI.create("jrt:/"), Collections.emptyMap(), loader)) {
+                addExtractedJrtJars(jrtFs, modules, template, insertIndex);
+            }
+        }
+    }
+
+    private void addExtractedJrtJars(FileSystem jrtFs, List<String> modules, List<String> template, int insertIndex) throws IOException {
+        for (int i = 0; i < modules.size(); i++) {
+            String module = modules.get(i);
+            Path jarOut = getTemporaryFile("jrt-" + module + ".jar");
+            if (!Files.exists(jarOut)) {
+                extractJrtModule(jrtFs.getPath("/modules", module), jarOut);
+            }
+            template.add(insertIndex + i, "-libraryjars '" + jarOut + "'");
+        }
+    }
+
+    private static void extractJrtModule(Path moduleRoot, Path jarOut) throws IOException {
+        Path tmp = jarOut.resolveSibling(jarOut.getFileName() + ".tmp");
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(tmp));
+             Stream<Path> walk = Files.walk(moduleRoot)) {
+            for (Path p : (Iterable<Path>) walk::iterator) {
+                if (!Files.isRegularFile(p)) {
+                    continue;
+                }
+                String rel = moduleRoot.relativize(p).toString().replace('\\', '/');
+                if (!rel.endsWith(".class") || rel.equals("module-info.class")) {
+                    continue;
+                }
+                zos.putNextEntry(new ZipEntry(rel));
+                Files.copy(p, zos);
+                zos.closeEntry();
+            }
+        }
+        Files.move(tmp, jarOut, StandardCopyOption.REPLACE_EXISTING);
     }
 
     private Stream<File> acquireDependencies() {
