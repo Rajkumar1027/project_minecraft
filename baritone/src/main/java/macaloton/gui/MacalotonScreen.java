@@ -60,16 +60,49 @@ public class MacalotonScreen extends Screen {
         }
     }
 
-    private static final int PANEL_WIDTH = 420;
-    private static final int PANEL_HEIGHT = 278;
-    private static final int OWNERS_PER_PAGE = 5;
-    private static final int SECRETS_PER_PAGE = 4;
-    private static final int TARGETS_PER_PAGE = 3;
+    public record LayoutMetrics(
+            int screenWidth,
+            int screenHeight,
+            int panelLeft,
+            int panelTop,
+            int panelWidth,
+            int panelHeight,
+            int panelBottom,
+            int titleY,
+            int tabY,
+            int tabHeight,
+            int bodyTop,
+            int bodyBottom,
+            int statusY,
+            int footerY,
+            int footerHeight,
+            int pageControlsY,
+            int ownersPerPage,
+            int secretsPerPage,
+            int targetsPerPage
+    ) {
+        public int footerBottom() {
+            return footerY + footerHeight;
+        }
+    }
+
+    private static final int MAX_PANEL_WIDTH = 420;
+    private static final int MIN_PANEL_WIDTH = 280;
+    private static final int MAX_PANEL_HEIGHT = 278;
+    private static final int MIN_PANEL_HEIGHT = 180;
+
+    private static final int OWNERS_LIST_OFFSET = 34;
+    private static final int OWNERS_ROW_STRIDE = 20;
+    private static final int SECRETS_LIST_OFFSET = 14;
+    private static final int SECRETS_ROW_STRIDE = 23;
+    private static final int ORDERS_TARGETS_LIST_OFFSET = 76;
+    private static final int ORDERS_TARGETS_ROW_STRIDE = 20;
+    private static final int PAGE_BAR_RESERVE = 22;
 
     private static final int COLOR_PANEL_BG = 0xEE0F172A;
     private static final int COLOR_PANEL_BORDER = 0xFF334155;
     private static final int COLOR_TEXT_PRIMARY = 0xFFF8FAFC;
-    private static final int COLOR_TEXT_MUTED = 0xFF94A3B8;
+    private static final int COLOR_TEXT_MUTED = 0xFFCBD5E1;
     private static final int COLOR_TEXT_OK = 0xFF4ADE80;
     private static final int COLOR_TEXT_ERR = 0xFFF87171;
     private static final int COLOR_ACCENT = 0xFF38BDF8;
@@ -103,8 +136,7 @@ public class MacalotonScreen extends Screen {
     private EditBox ordersItemsBox;
     private EditBox ordersFullnessBox;
 
-    private int panelLeft;
-    private int panelTop;
+    private LayoutMetrics layout;
 
     public MacalotonScreen(MacalotonRuntime runtime) {
         super(Component.literal("Macaloton Configuration"));
@@ -113,6 +145,64 @@ public class MacalotonScreen extends Screen {
         this.draft = this.configManager.getConfig().copy();
         syncTextDraftsFromConfig();
         refreshSecretKeys();
+    }
+
+    public static LayoutMetrics computeLayout(int screenWidth, int screenHeight) {
+        int safeW = Math.max(MIN_PANEL_WIDTH, screenWidth);
+        int safeH = Math.max(MIN_PANEL_HEIGHT, screenHeight);
+
+        int outerMarginY = safeH <= 260 ? 4 : 8;
+        int outerMarginX = safeW <= 320 ? 4 : 8;
+
+        int panelWidth = Math.min(MAX_PANEL_WIDTH, Math.max(MIN_PANEL_WIDTH, safeW - outerMarginX * 2));
+        int panelHeight = Math.min(MAX_PANEL_HEIGHT, Math.max(MIN_PANEL_HEIGHT, safeH - outerMarginY * 2));
+
+        int panelLeft = Math.max(outerMarginX, (safeW - panelWidth) / 2);
+        int panelTop = Math.max(outerMarginY, (safeH - panelHeight) / 2);
+        int panelBottom = Math.min(safeH - outerMarginY, panelTop + panelHeight);
+        panelHeight = panelBottom - panelTop;
+
+        int titleY = panelTop + 7;
+        int tabY = panelTop + 19;
+        int tabHeight = 18;
+
+        int footerHeight = 18;
+        int footerY = panelBottom - footerHeight - 5;
+        int statusY = footerY - 12;
+
+        int bodyTop = tabY + tabHeight + 5;
+        int bodyBottom = statusY - 4;
+        int pageControlsY = bodyBottom - 18;
+
+        int ownersAvailable = Math.max(OWNERS_ROW_STRIDE, bodyBottom - PAGE_BAR_RESERVE - (bodyTop + OWNERS_LIST_OFFSET));
+        int secretsAvailable = Math.max(SECRETS_ROW_STRIDE, bodyBottom - PAGE_BAR_RESERVE - (bodyTop + SECRETS_LIST_OFFSET));
+        int targetsAvailable = Math.max(ORDERS_TARGETS_ROW_STRIDE, bodyBottom - PAGE_BAR_RESERVE - (bodyTop + ORDERS_TARGETS_LIST_OFFSET));
+
+        int ownersPerPage = Math.max(1, ownersAvailable / OWNERS_ROW_STRIDE);
+        int secretsPerPage = Math.max(1, secretsAvailable / SECRETS_ROW_STRIDE);
+        int targetsPerPage = Math.max(1, targetsAvailable / ORDERS_TARGETS_ROW_STRIDE);
+
+        return new LayoutMetrics(
+                safeW,
+                safeH,
+                panelLeft,
+                panelTop,
+                panelWidth,
+                panelHeight,
+                panelBottom,
+                titleY,
+                tabY,
+                tabHeight,
+                bodyTop,
+                bodyBottom,
+                statusY,
+                footerY,
+                footerHeight,
+                pageControlsY,
+                ownersPerPage,
+                secretsPerPage,
+                targetsPerPage
+        );
     }
 
     private void syncTextDraftsFromConfig() {
@@ -147,39 +237,39 @@ public class MacalotonScreen extends Screen {
         this.ordersItemsBox = null;
         this.ordersFullnessBox = null;
 
-        this.panelLeft = (this.width - PANEL_WIDTH) / 2;
-        this.panelTop = Math.max(12, (this.height - PANEL_HEIGHT) / 2);
+        this.layout = computeLayout(this.width, this.height);
 
         // Top tab bar
-        int tabWidth = (PANEL_WIDTH - 24 - 12) / Tab.values().length;
-        int tabX = this.panelLeft + 12;
-        int tabY = this.panelTop + 26;
+        int tabCount = Tab.values().length;
+        int totalGap = (tabCount - 1) * 4;
+        int tabWidth = (this.layout.panelWidth() - 24 - totalGap) / tabCount;
+        int tabX = this.layout.panelLeft() + 12;
         for (Tab tab : Tab.values()) {
             String title = tab == this.activeTab ? "[" + tab.label + "]" : tab.label;
             addRenderableWidget(Button.builder(Component.literal(title), b -> switchTab(tab))
-                    .bounds(tabX, tabY, tabWidth, 20)
+                    .bounds(tabX, this.layout.tabY(), tabWidth, this.layout.tabHeight())
                     .build());
             tabX += tabWidth + 4;
         }
 
-        int bodyTop = this.panelTop + 56;
         switch (this.activeTab) {
-            case GENERAL -> initGeneralTab(bodyTop);
-            case OWNERS -> initOwnersTab(bodyTop);
-            case SECRETS -> initSecretsTab(bodyTop);
-            case ORDERS -> initOrdersTab(bodyTop);
+            case GENERAL -> initGeneralTab();
+            case OWNERS -> initOwnersTab();
+            case SECRETS -> initSecretsTab();
+            case ORDERS -> initOrdersTab();
         }
 
-        // Persistent footer buttons
-        int footerY = this.panelTop + PANEL_HEIGHT - 28;
+        // Persistent footer buttons anchored strictly inside the visible panel bottom
+        int footerY = this.layout.footerY();
+        int footerH = this.layout.footerHeight();
         addRenderableWidget(Button.builder(Component.literal("Save"), b -> onSave())
-                .bounds(this.panelLeft + 12, footerY, 96, 20)
+                .bounds(this.layout.panelLeft() + 12, footerY, 88, footerH)
                 .build());
         addRenderableWidget(Button.builder(Component.literal("Reload"), b -> onReload())
-                .bounds(this.panelLeft + 114, footerY, 84, 20)
+                .bounds(this.layout.panelLeft() + 106, footerY, 80, footerH)
                 .build());
         addRenderableWidget(Button.builder(Component.literal("Close"), b -> onClose())
-                .bounds(this.panelLeft + PANEL_WIDTH - 96, footerY, 84, 20)
+                .bounds(this.layout.panelLeft() + this.layout.panelWidth() - 92, footerY, 80, footerH)
                 .build());
     }
 
@@ -211,10 +301,12 @@ public class MacalotonScreen extends Screen {
         }
     }
 
-    private void initGeneralTab(int top) {
-        int leftX = this.panelLeft + 14;
-        int rightX = this.panelLeft + 218;
-        int btnW = 188;
+    private void initGeneralTab() {
+        int leftX = this.layout.panelLeft() + 14;
+        int innerW = this.layout.panelWidth() - 28;
+        int btnW = (innerW - 6) / 2;
+        int rightX = leftX + btnW + 6;
+        int top = this.layout.bodyTop();
 
         addRenderableWidget(Button.builder(
                 Component.literal("Automation: " + onOff(this.draft.isAutomationEnabled())),
@@ -222,7 +314,7 @@ public class MacalotonScreen extends Screen {
                     this.draft.setAutomationEnabled(!this.draft.isAutomationEnabled());
                     captureCurrentTabInputs();
                     init();
-                }).bounds(leftX, top, btnW, 20).build());
+                }).bounds(leftX, top, btnW, 18).build());
 
         addRenderableWidget(Button.builder(
                 Component.literal("Whisper Router: " + onOff(this.draft.isWhisperRouterEnabled())),
@@ -230,7 +322,7 @@ public class MacalotonScreen extends Screen {
                     this.draft.setWhisperRouterEnabled(!this.draft.isWhisperRouterEnabled());
                     captureCurrentTabInputs();
                     init();
-                }).bounds(rightX, top, btnW, 20).build());
+                }).bounds(rightX, top, btnW, 18).build());
 
         addRenderableWidget(Button.builder(
                 Component.literal("Shop: " + onOff(this.draft.getShop().isEnabled())),
@@ -238,7 +330,7 @@ public class MacalotonScreen extends Screen {
                     this.draft.getShop().setEnabled(!this.draft.getShop().isEnabled());
                     captureCurrentTabInputs();
                     init();
-                }).bounds(leftX, top + 24, btnW, 20).build());
+                }).bounds(leftX, top + 21, btnW, 18).build());
 
         addRenderableWidget(Button.builder(
                 Component.literal("Orders: " + onOff(this.draft.getOrders().isEnabled())),
@@ -246,7 +338,7 @@ public class MacalotonScreen extends Screen {
                     this.draft.getOrders().setEnabled(!this.draft.getOrders().isEnabled());
                     captureCurrentTabInputs();
                     init();
-                }).bounds(rightX, top + 24, btnW, 20).build());
+                }).bounds(rightX, top + 21, btnW, 18).build());
 
         addRenderableWidget(Button.builder(
                 Component.literal("HUD Badge: " + onOff(this.draft.isHudEnabled())),
@@ -254,7 +346,7 @@ public class MacalotonScreen extends Screen {
                     this.draft.setHudEnabled(!this.draft.isHudEnabled());
                     captureCurrentTabInputs();
                     init();
-                }).bounds(leftX, top + 48, btnW, 20).build());
+                }).bounds(leftX, top + 42, btnW, 18).build());
 
         addRenderableWidget(Button.builder(
                 Component.literal("RL Mode: " + this.draft.getRlMode().getDisplayName()),
@@ -262,32 +354,41 @@ public class MacalotonScreen extends Screen {
                     this.draft.setRlMode(this.draft.getRlMode().next());
                     captureCurrentTabInputs();
                     init();
-                }).bounds(rightX, top + 48, btnW, 20).build());
+                }).bounds(rightX, top + 42, btnW, 18).build());
 
-        this.tokenBudgetBox = new EditBox(this.font, leftX + 106, top + 76, 120, 18, Component.literal("Token Budget"));
+        int budgetInputW = Math.min(140, Math.max(90, innerW - 102));
+        this.tokenBudgetBox = new EditBox(this.font, leftX + 94, top + 64, budgetInputW, 18, Component.literal("Token Budget"));
         this.tokenBudgetBox.setMaxLength(16);
+        this.tokenBudgetBox.setHint(Component.literal("e.g. 100000"));
         this.tokenBudgetBox.setValue(this.tokenBudgetText == null ? "" : this.tokenBudgetText);
         addRenderableWidget(this.tokenBudgetBox);
     }
 
-    private void initOwnersTab(int top) {
-        int leftX = this.panelLeft + 14;
-        this.ownerAddBox = new EditBox(this.font, leftX, top, 290, 20, Component.literal("Add Owner Username"));
+    private void initOwnersTab() {
+        int leftX = this.layout.panelLeft() + 14;
+        int innerW = this.layout.panelWidth() - 28;
+        int top = this.layout.bodyTop();
+        int addBtnW = 86;
+        int boxW = innerW - addBtnW - 6;
+
+        this.ownerAddBox = new EditBox(this.font, leftX, top + 11, boxW, 18, Component.literal("Add Owner Username"));
         this.ownerAddBox.setMaxLength(16);
+        this.ownerAddBox.setHint(Component.literal("Username (e.g. SHIFT)"));
         this.ownerAddBox.setValue(this.ownerInputText == null ? "" : this.ownerInputText);
         addRenderableWidget(this.ownerAddBox);
 
         addRenderableWidget(Button.builder(Component.literal("Add Owner"), b -> addOwnerFromBox())
-                .bounds(leftX + 296, top, 94, 20)
+                .bounds(leftX + boxW + 6, top + 11, addBtnW, 18)
                 .build());
 
+        int perPage = this.layout.ownersPerPage();
         List<String> owners = new ArrayList<>(this.draft.getOwnerUsernames());
-        int totalPages = Math.max(1, (int) Math.ceil(owners.size() / (double) OWNERS_PER_PAGE));
+        int totalPages = Math.max(1, (int) Math.ceil(owners.size() / (double) perPage));
         this.ownersPage = Math.max(0, Math.min(this.ownersPage, totalPages - 1));
 
-        int start = this.ownersPage * OWNERS_PER_PAGE;
-        int end = Math.min(owners.size(), start + OWNERS_PER_PAGE);
-        int rowY = top + 30;
+        int start = this.ownersPage * perPage;
+        int end = Math.min(owners.size(), start + perPage);
+        int rowY = top + OWNERS_LIST_OFFSET;
         for (int i = start; i < end; i++) {
             String owner = owners.get(i);
             addRenderableWidget(Button.builder(Component.literal("Remove"), b -> {
@@ -297,11 +398,11 @@ public class MacalotonScreen extends Screen {
                 this.draft.setOwnerUsernames(next);
                 clearStatus();
                 init();
-            }).bounds(this.panelLeft + PANEL_WIDTH - 86, rowY, 72, 18).build());
-            rowY += 24;
+            }).bounds(this.layout.panelLeft() + this.layout.panelWidth() - 82, rowY, 68, 17).build());
+            rowY += OWNERS_ROW_STRIDE;
         }
 
-        addPageControls(top + 158, this.ownersPage, totalPages, p -> {
+        addPageControls(this.layout.pageControlsY(), this.ownersPage, totalPages, p -> {
             captureCurrentTabInputs();
             this.ownersPage = p;
             init();
@@ -329,24 +430,32 @@ public class MacalotonScreen extends Screen {
         init();
     }
 
-    private void initSecretsTab(int top) {
-        int totalPages = Math.max(1, (int) Math.ceil(this.secretKeys.size() / (double) SECRETS_PER_PAGE));
+    private void initSecretsTab() {
+        int perPage = this.layout.secretsPerPage();
+        int totalPages = Math.max(1, (int) Math.ceil(this.secretKeys.size() / (double) perPage));
         this.secretsPage = Math.max(0, Math.min(this.secretsPage, totalPages - 1));
 
-        int start = this.secretsPage * SECRETS_PER_PAGE;
-        int end = Math.min(this.secretKeys.size(), start + SECRETS_PER_PAGE);
-        int rowY = top + 16;
+        int labelColW = 138;
+        int clearBtnW = 56;
+        int inputX = this.layout.panelLeft() + 14 + labelColW;
+        int clearX = this.layout.panelLeft() + this.layout.panelWidth() - 14 - clearBtnW;
+        int inputW = Math.max(70, clearX - inputX - 6);
+
+        int start = this.secretsPage * perPage;
+        int end = Math.min(this.secretKeys.size(), start + perPage);
+        int rowY = this.layout.bodyTop() + SECRETS_LIST_OFFSET;
         for (int i = start; i < end; i++) {
             String key = this.secretKeys.get(i);
             MaskedEditBox secretBox = new MaskedEditBox(
                     this.font,
-                    this.panelLeft + 152,
+                    inputX,
                     rowY,
-                    184,
+                    inputW,
                     18,
                     Component.literal("Secret Value")
             );
             secretBox.setMaxLength(256);
+            secretBox.setHint(Component.literal("Paste key (blank keeps saved)"));
             String pending = this.pendingSecretChanges.get(key);
             if (pending != null) {
                 secretBox.setValue(pending);
@@ -358,50 +467,66 @@ public class MacalotonScreen extends Screen {
                 this.pendingSecretChanges.put(key, "");
                 setStatus("Queued clear for " + key + " (click Save to write secrets.json)", false);
                 init();
-            }).bounds(this.panelLeft + 342, rowY, 64, 18).build());
+            }).bounds(clearX, rowY, clearBtnW, 18).build());
 
-            rowY += 32;
+            rowY += SECRETS_ROW_STRIDE;
         }
 
-        addPageControls(top + 158, this.secretsPage, totalPages, p -> {
+        addPageControls(this.layout.pageControlsY(), this.secretsPage, totalPages, p -> {
             this.secretsPage = p;
             init();
         });
     }
 
-    private void initOrdersTab(int top) {
-        int leftX = this.panelLeft + 14;
+    private void initOrdersTab() {
+        int leftX = this.layout.panelLeft() + 14;
+        int innerW = this.layout.panelWidth() - 28;
+        int top = this.layout.bodyTop();
+
+        int toggleW = Math.min(168, innerW / 2 - 10);
         addRenderableWidget(Button.builder(
                 Component.literal("Orders Enabled: " + onOff(this.draft.getOrders().isEnabled())),
                 b -> {
                     this.draft.getOrders().setEnabled(!this.draft.getOrders().isEnabled());
                     captureCurrentTabInputs();
                     init();
-                }).bounds(leftX, top, 190, 20).build());
+                }).bounds(leftX, top, toggleW, 18).build());
 
-        this.fullnessBoxCheckAndCreate(leftX + 306, top);
+        int fullnessBoxW = 68;
+        int fullnessBoxX = this.layout.panelLeft() + this.layout.panelWidth() - 14 - fullnessBoxW;
+        this.ordersFullnessBox = new EditBox(this.font, fullnessBoxX, top, fullnessBoxW, 18, Component.literal("Fullness Threshold"));
+        this.ordersFullnessBox.setMaxLength(10);
+        this.ordersFullnessBox.setHint(Component.literal("0.85"));
+        this.ordersFullnessBox.setValue(this.ordersFullnessText == null ? "" : this.ordersFullnessText);
+        addRenderableWidget(this.ordersFullnessBox);
 
-        this.ordersItemsBox = new EditBox(this.font, leftX + 74, top + 28, 316, 18, Component.literal("Orders Items"));
+        int itemsLabelW = 70;
+        this.ordersItemsBox = new EditBox(this.font, leftX + itemsLabelW, top + 22, innerW - itemsLabelW, 18, Component.literal("Orders Items"));
         this.ordersItemsBox.setMaxLength(512);
+        this.ordersItemsBox.setHint(Component.literal("e.g. minecraft:oak_log, minecraft:cobblestone"));
         this.ordersItemsBox.setValue(this.ordersItemsText == null ? "" : this.ordersItemsText);
         addRenderableWidget(this.ordersItemsBox);
 
-        this.targetAddBox = new EditBox(this.font, leftX, top + 54, 286, 20, Component.literal("Add Target Player"));
+        int addBtnW = 86;
+        int targetBoxW = innerW - addBtnW - 6;
+        this.targetAddBox = new EditBox(this.font, leftX, top + 54, targetBoxW, 18, Component.literal("Add Target Player"));
         this.targetAddBox.setMaxLength(16);
+        this.targetAddBox.setHint(Component.literal("Owner username (e.g. SHIFT)"));
         this.targetAddBox.setValue(this.ordersTargetInputText == null ? "" : this.ordersTargetInputText);
         addRenderableWidget(this.targetAddBox);
 
         addRenderableWidget(Button.builder(Component.literal("Add Target"), b -> addOrderTargetFromBox())
-                .bounds(leftX + 292, top + 54, 98, 20)
+                .bounds(leftX + targetBoxW + 6, top + 54, addBtnW, 18)
                 .build());
 
+        int perPage = this.layout.targetsPerPage();
         List<String> targets = new ArrayList<>(this.draft.getOrders().getTargetPlayers());
-        int totalPages = Math.max(1, (int) Math.ceil(targets.size() / (double) TARGETS_PER_PAGE));
+        int totalPages = Math.max(1, (int) Math.ceil(targets.size() / (double) perPage));
         this.targetsPage = Math.max(0, Math.min(this.targetsPage, totalPages - 1));
 
-        int start = this.targetsPage * TARGETS_PER_PAGE;
-        int end = Math.min(targets.size(), start + TARGETS_PER_PAGE);
-        int rowY = top + 84;
+        int start = this.targetsPage * perPage;
+        int end = Math.min(targets.size(), start + perPage);
+        int rowY = top + ORDERS_TARGETS_LIST_OFFSET;
         for (int i = start; i < end; i++) {
             String target = targets.get(i);
             addRenderableWidget(Button.builder(Component.literal("Remove"), b -> {
@@ -411,22 +536,15 @@ public class MacalotonScreen extends Screen {
                 this.draft.getOrders().setTargetPlayers(next);
                 clearStatus();
                 init();
-            }).bounds(this.panelLeft + PANEL_WIDTH - 86, rowY, 72, 18).build());
-            rowY += 22;
+            }).bounds(this.layout.panelLeft() + this.layout.panelWidth() - 82, rowY, 68, 17).build());
+            rowY += ORDERS_TARGETS_ROW_STRIDE;
         }
 
-        addPageControls(top + 158, this.targetsPage, totalPages, p -> {
+        addPageControls(this.layout.pageControlsY(), this.targetsPage, totalPages, p -> {
             captureCurrentTabInputs();
             this.targetsPage = p;
             init();
         });
-    }
-
-    private void fullnessBoxCheckAndCreate(int x, int y) {
-        this.ordersFullnessBox = new EditBox(this.font, x, y + 1, 84, 18, Component.literal("Fullness Threshold"));
-        this.ordersFullnessBox.setMaxLength(10);
-        this.ordersFullnessBox.setValue(this.ordersFullnessText == null ? "" : this.ordersFullnessText);
-        addRenderableWidget(this.ordersFullnessBox);
     }
 
     private void addOrderTargetFromBox() {
@@ -453,7 +571,7 @@ public class MacalotonScreen extends Screen {
             if (currentPage > 0) {
                 onPage.accept(currentPage - 1);
             }
-        }).bounds(this.panelLeft + 14, y, 64, 18).build();
+        }).bounds(this.layout.panelLeft() + 14, y, 60, 17).build();
         prev.active = currentPage > 0;
         addRenderableWidget(prev);
 
@@ -461,7 +579,7 @@ public class MacalotonScreen extends Screen {
             if (currentPage + 1 < totalPages) {
                 onPage.accept(currentPage + 1);
             }
-        }).bounds(this.panelLeft + 84, y, 64, 18).build();
+        }).bounds(this.layout.panelLeft() + 78, y, 60, 17).build();
         next.active = currentPage + 1 < totalPages;
         addRenderableWidget(next);
     }
@@ -523,51 +641,76 @@ public class MacalotonScreen extends Screen {
     @Override
     public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks) {
         super.extractBackground(graphics, mouseX, mouseY, partialTicks);
-        graphics.fill(this.panelLeft, this.panelTop, this.panelLeft + PANEL_WIDTH, this.panelTop + PANEL_HEIGHT, COLOR_PANEL_BG);
-        graphics.outline(this.panelLeft, this.panelTop, PANEL_WIDTH, PANEL_HEIGHT, COLOR_PANEL_BORDER);
+        if (this.layout == null) {
+            this.layout = computeLayout(this.width, this.height);
+        }
+        graphics.fill(
+                this.layout.panelLeft(),
+                this.layout.panelTop(),
+                this.layout.panelLeft() + this.layout.panelWidth(),
+                this.layout.panelBottom(),
+                COLOR_PANEL_BG
+        );
+        graphics.outline(
+                this.layout.panelLeft(),
+                this.layout.panelTop(),
+                this.layout.panelWidth(),
+                this.layout.panelHeight(),
+                COLOR_PANEL_BORDER
+        );
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks) {
         super.extractRenderState(graphics, mouseX, mouseY, partialTicks);
+        if (this.layout == null) {
+            this.layout = computeLayout(this.width, this.height);
+        }
 
         Font font = this.font;
-        graphics.text(font, "Macaloton Configuration", this.panelLeft + 14, this.panelTop + 10, COLOR_ACCENT);
+        graphics.text(font, "Macaloton Configuration", this.layout.panelLeft() + 14, this.layout.titleY(), COLOR_ACCENT);
         String verText = this.runtime.getBuildInfo().version();
-        graphics.text(font, verText, this.panelLeft + PANEL_WIDTH - font.width(verText) - 14, this.panelTop + 10, COLOR_TEXT_MUTED);
+        graphics.text(font, verText, this.layout.panelLeft() + this.layout.panelWidth() - font.width(verText) - 14, this.layout.titleY(), COLOR_TEXT_MUTED);
 
-        int bodyTop = this.panelTop + 56;
         switch (this.activeTab) {
-            case GENERAL -> renderGeneralLabels(graphics, bodyTop);
-            case OWNERS -> renderOwnersLabels(graphics, bodyTop);
-            case SECRETS -> renderSecretsLabels(graphics, bodyTop);
-            case ORDERS -> renderOrdersLabels(graphics, bodyTop);
+            case GENERAL -> renderGeneralLabels(graphics);
+            case OWNERS -> renderOwnersLabels(graphics);
+            case SECRETS -> renderSecretsLabels(graphics);
+            case ORDERS -> renderOrdersLabels(graphics);
         }
 
         if (!this.statusMessage.isEmpty()) {
-            int statusY = this.panelTop + PANEL_HEIGHT - 44;
             int color = this.statusError ? COLOR_TEXT_ERR : COLOR_TEXT_OK;
-            String clipped = this.font.plainSubstrByWidth(this.statusMessage, PANEL_WIDTH - 28);
-            graphics.text(font, clipped, this.panelLeft + 14, statusY, color);
+            String clipped = this.font.plainSubstrByWidth(this.statusMessage, this.layout.panelWidth() - 28);
+            graphics.text(font, clipped, this.layout.panelLeft() + 14, this.layout.statusY(), color);
         }
     }
 
-    private void renderGeneralLabels(GuiGraphicsExtractor graphics, int top) {
-        int leftX = this.panelLeft + 14;
-        graphics.text(this.font, "Token Budget:", leftX, top + 81, COLOR_TEXT_PRIMARY);
+    private void renderGeneralLabels(GuiGraphicsExtractor graphics) {
+        int leftX = this.layout.panelLeft() + 14;
+        int top = this.layout.bodyTop();
+        graphics.text(this.font, "Token Budget:", leftX, top + 68, COLOR_TEXT_PRIMARY);
 
-        int statsY = top + 108;
+        int statsY = top + 88;
         MacalotonBotState state = this.runtime.resolveBotState();
         graphics.text(this.font, "Bot State: " + state.name(), leftX, statsY, state.getArgbAccent());
-        graphics.text(this.font,
-                "Tokens Used: " + this.runtime.getTotalTokensUsed() + " / " + this.draft.getTokenBudget(),
-                leftX, statsY + 14, COLOR_TEXT_PRIMARY);
-        graphics.text(this.font,
-                "Shop Spend: " + this.runtime.getShopSpendTotal()
-                        + "  |  Effective: Shop=" + onOff(this.draft.isShopEffective())
-                        + ", Orders=" + onOff(this.draft.isOrdersEffective()),
-                leftX, statsY + 28, COLOR_TEXT_MUTED);
-        graphics.text(this.font, summarizeProviderStatus(), leftX, statsY + 42, COLOR_TEXT_MUTED);
+        if (statsY + 12 < this.layout.bodyBottom()) {
+            graphics.text(this.font,
+                    "Tokens Used: " + this.runtime.getTotalTokensUsed() + " / " + this.draft.getTokenBudget(),
+                    leftX, statsY + 12, COLOR_TEXT_PRIMARY);
+        }
+        if (statsY + 24 < this.layout.bodyBottom()) {
+            graphics.text(this.font,
+                    this.font.plainSubstrByWidth(
+                            "Shop Spend: " + this.runtime.getShopSpendTotal()
+                                    + " | Eff: Shop=" + onOff(this.draft.isShopEffective())
+                                    + " Orders=" + onOff(this.draft.isOrdersEffective()),
+                            this.layout.panelWidth() - 28),
+                    leftX, statsY + 24, COLOR_TEXT_MUTED);
+        }
+        if (statsY + 36 < this.layout.bodyBottom()) {
+            graphics.text(this.font, summarizeProviderStatus(), leftX, statsY + 36, COLOR_TEXT_MUTED);
+        }
     }
 
     private String summarizeProviderStatus() {
@@ -587,46 +730,55 @@ public class MacalotonScreen extends Screen {
         String label = primary != null
                 ? primary.name() + " (HTTP " + (primary.lastHttpStatus() == 0 ? "-" : primary.lastHttpStatus()) + ")"
                 : (activeName != null ? activeName : "none");
-        return this.font.plainSubstrByWidth("Provider: " + label + " | Failovers: " + totalFailovers, PANEL_WIDTH - 28);
+        return this.font.plainSubstrByWidth("Provider: " + label + " | Failovers: " + totalFailovers, this.layout.panelWidth() - 28);
     }
 
-    private void renderOwnersLabels(GuiGraphicsExtractor graphics, int top) {
+    private void renderOwnersLabels(GuiGraphicsExtractor graphics) {
+        int leftX = this.layout.panelLeft() + 14;
+        int top = this.layout.bodyTop();
+        graphics.text(this.font, "Owner Username (allowlisted commands & whispers):", leftX, top, COLOR_TEXT_PRIMARY);
+
         List<String> owners = this.draft.getOwnerUsernames();
         if (owners.isEmpty()) {
-            graphics.text(this.font, "No allowlisted owners configured.", this.panelLeft + 14, top + 34, COLOR_TEXT_MUTED);
+            graphics.text(this.font, "No allowlisted owners configured.", leftX, top + OWNERS_LIST_OFFSET + 4, COLOR_TEXT_MUTED);
             return;
         }
-        int start = this.ownersPage * OWNERS_PER_PAGE;
-        int end = Math.min(owners.size(), start + OWNERS_PER_PAGE);
-        int rowY = top + 35;
+        int perPage = this.layout.ownersPerPage();
+        int start = this.ownersPage * perPage;
+        int end = Math.min(owners.size(), start + perPage);
+        int rowY = top + OWNERS_LIST_OFFSET + 4;
         for (int i = start; i < end; i++) {
-            graphics.text(this.font, "- " + owners.get(i), this.panelLeft + 16, rowY, COLOR_TEXT_PRIMARY);
-            rowY += 24;
+            graphics.text(this.font, "- " + owners.get(i), leftX + 2, rowY, COLOR_TEXT_PRIMARY);
+            rowY += OWNERS_ROW_STRIDE;
         }
-        renderPageIndicator(graphics, top + 163, this.ownersPage, owners.size(), OWNERS_PER_PAGE);
+        renderPageIndicator(graphics, this.layout.pageControlsY() + 4, this.ownersPage, owners.size(), perPage);
     }
 
-    private void renderSecretsLabels(GuiGraphicsExtractor graphics, int top) {
+    private void renderSecretsLabels(GuiGraphicsExtractor graphics) {
+        int leftX = this.layout.panelLeft() + 14;
+        int top = this.layout.bodyTop();
         graphics.text(this.font,
-                "LLM API keys write ONLY to secrets.json (never logged or saved to config.json).",
-                this.panelLeft + 14, top, COLOR_TEXT_MUTED);
+                this.font.plainSubstrByWidth("API keys write ONLY to secrets.json (never logged or saved to config.json).",
+                        this.layout.panelWidth() - 28),
+                leftX, top, COLOR_TEXT_MUTED);
 
         if (this.secretKeys.isEmpty()) {
-            graphics.text(this.font, "No secret keys defined by configured providers.", this.panelLeft + 14, top + 24, COLOR_TEXT_MUTED);
+            graphics.text(this.font, "No secret keys defined by configured providers.", leftX, top + SECRETS_LIST_OFFSET + 4, COLOR_TEXT_MUTED);
             return;
         }
 
-        int start = this.secretsPage * SECRETS_PER_PAGE;
-        int end = Math.min(this.secretKeys.size(), start + SECRETS_PER_PAGE);
-        int rowY = top + 21;
+        int perPage = this.layout.secretsPerPage();
+        int start = this.secretsPage * perPage;
+        int end = Math.min(this.secretKeys.size(), start + perPage);
+        int rowY = top + SECRETS_LIST_OFFSET + 5;
         for (int i = start; i < end; i++) {
             String key = this.secretKeys.get(i);
             String badge = secretStateBadge(key);
             String label = this.font.plainSubstrByWidth(key + " " + badge, 132);
-            graphics.text(this.font, label, this.panelLeft + 14, rowY, COLOR_TEXT_PRIMARY);
-            rowY += 32;
+            graphics.text(this.font, label, leftX, rowY, COLOR_TEXT_PRIMARY);
+            rowY += SECRETS_ROW_STRIDE;
         }
-        renderPageIndicator(graphics, top + 163, this.secretsPage, this.secretKeys.size(), SECRETS_PER_PAGE);
+        renderPageIndicator(graphics, this.layout.pageControlsY() + 4, this.secretsPage, this.secretKeys.size(), perPage);
     }
 
     private String secretStateBadge(String key) {
@@ -639,30 +791,34 @@ public class MacalotonScreen extends Screen {
         return this.configManager.resolveSecret(key) != null ? "[env]" : "[unset]";
     }
 
-    private void renderOrdersLabels(GuiGraphicsExtractor graphics, int top) {
-        int leftX = this.panelLeft + 14;
-        graphics.text(this.font, "Fullness (0.01-1.0):", leftX + 196, top + 6, COLOR_TEXT_PRIMARY);
-        graphics.text(this.font, "Items (IDs):", leftX, top + 33, COLOR_TEXT_PRIMARY);
+    private void renderOrdersLabels(GuiGraphicsExtractor graphics) {
+        int leftX = this.layout.panelLeft() + 14;
+        int top = this.layout.bodyTop();
+        int fullnessLabelX = this.layout.panelLeft() + this.layout.panelWidth() - 14 - 68 - this.font.width("Fullness:") - 4;
+        graphics.text(this.font, "Fullness:", fullnessLabelX, top + 5, COLOR_TEXT_PRIMARY);
+        graphics.text(this.font, "Items (IDs):", leftX, top + 27, COLOR_TEXT_PRIMARY);
+        graphics.text(this.font, "Target Player (must be in Owners):", leftX, top + 43, COLOR_TEXT_PRIMARY);
 
         List<String> targets = this.draft.getOrders().getTargetPlayers();
         if (targets.isEmpty()) {
-            graphics.text(this.font, "No order targets (must be on Owners allowlist).", leftX, top + 89, COLOR_TEXT_MUTED);
+            graphics.text(this.font, "No order targets (must be on Owners allowlist).", leftX, top + ORDERS_TARGETS_LIST_OFFSET + 4, COLOR_TEXT_MUTED);
         } else {
-            int start = this.targetsPage * TARGETS_PER_PAGE;
-            int end = Math.min(targets.size(), start + TARGETS_PER_PAGE);
-            int rowY = top + 89;
+            int perPage = this.layout.targetsPerPage();
+            int start = this.targetsPage * perPage;
+            int end = Math.min(targets.size(), start + perPage);
+            int rowY = top + ORDERS_TARGETS_LIST_OFFSET + 4;
             for (int i = start; i < end; i++) {
                 graphics.text(this.font, "Target: " + targets.get(i), leftX + 2, rowY, COLOR_TEXT_PRIMARY);
-                rowY += 22;
+                rowY += ORDERS_TARGETS_ROW_STRIDE;
             }
-            renderPageIndicator(graphics, top + 163, this.targetsPage, targets.size(), TARGETS_PER_PAGE);
+            renderPageIndicator(graphics, this.layout.pageControlsY() + 4, this.targetsPage, targets.size(), perPage);
         }
     }
 
     private void renderPageIndicator(GuiGraphicsExtractor graphics, int y, int page, int totalItems, int pageSize) {
         int totalPages = Math.max(1, (int) Math.ceil(totalItems / (double) pageSize));
         if (totalPages > 1) {
-            graphics.text(this.font, "Page " + (page + 1) + "/" + totalPages, this.panelLeft + 156, y, COLOR_TEXT_MUTED);
+            graphics.text(this.font, "Page " + (page + 1) + "/" + totalPages, this.layout.panelLeft() + 148, y, COLOR_TEXT_MUTED);
         }
     }
 
