@@ -29,6 +29,8 @@ import macaloton.api.process.IMacalotonProcess;
 import macaloton.api.utils.Helper;
 import macaloton.config.MacalotonConfig;
 import macaloton.config.MacalotonConfigManager;
+import macaloton.diagnostics.BuildMetadata;
+import macaloton.diagnostics.MacalotonDiagnosticLog;
 import macaloton.llm.LlmCommandPlan;
 import macaloton.llm.LlmRouter;
 import macaloton.safety.CommandGuardrail;
@@ -40,6 +42,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -59,6 +63,8 @@ import static macaloton.api.command.IMacalotonChatControl.FORCE_COMMAND_PREFIX;
  */
 public class MacalotonRuntime {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger("Macaloton");
+
     private static final long ECHO_GUARD_TTL_MS = 15_000L;
     private static final int MAX_WHISPER_REPLY_LENGTH = 200;
     public static final int MAX_INCOMING_WHISPER_LENGTH = 2048;
@@ -71,6 +77,8 @@ public class MacalotonRuntime {
 
     private final Macaloton macaloton;
     private final Minecraft mc;
+    private final BuildMetadata.Info buildInfo;
+    private final MacalotonDiagnosticLog diagnosticLog;
     private final MacalotonConfigManager configManager;
     private final LlmRouter llmRouter;
     private final SafetyMonitor safetyMonitor = new SafetyMonitor();
@@ -80,9 +88,31 @@ public class MacalotonRuntime {
     public MacalotonRuntime(Macaloton macaloton, Minecraft mc, Path gameDir) {
         this.macaloton = Objects.requireNonNull(macaloton, "macaloton");
         this.mc = Objects.requireNonNull(mc, "mc");
+        this.buildInfo = BuildMetadata.resolve();
+        this.diagnosticLog = MacalotonDiagnosticLog.initializeGlobal(gameDir);
+        this.diagnosticLog.logStartup(this.buildInfo);
+        LOGGER.info("Macaloton started: version={} buildId={}", this.buildInfo.version(), this.buildInfo.buildId());
+
         this.configManager = new MacalotonConfigManager(gameDir);
         this.configManager.loadOrCreate();
+        logConfigLoadDiagnostics();
         this.llmRouter = new LlmRouter(this.configManager);
+    }
+
+    public BuildMetadata.Info getBuildInfo() {
+        return buildInfo;
+    }
+
+    public MacalotonDiagnosticLog getDiagnosticLog() {
+        return diagnosticLog;
+    }
+
+    private void logConfigLoadDiagnostics() {
+        this.diagnosticLog.logConfigLoad(
+                this.configManager.getConfigLoadState(),
+                this.configManager.getLastSecretsError() != null,
+                this.configManager.getValidationWarnings().size()
+        );
     }
 
     public MacalotonConfigManager getConfigManager() {
@@ -120,6 +150,7 @@ public class MacalotonRuntime {
     public void reloadConfig() {
         this.llmRouter.bumpGeneration();
         this.configManager.loadOrCreate();
+        logConfigLoadDiagnostics();
         this.llmRouter.resetHealthForReload();
     }
 

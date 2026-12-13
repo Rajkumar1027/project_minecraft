@@ -77,6 +77,9 @@ public final class PackagingVerifier {
             "macaloton/safety/SurvivalFailsafe.class",
             "macaloton/safety/SafetyMonitor.class",
             "macaloton/safety/HookCircuitBreaker.class",
+            "macaloton/diagnostics/BuildMetadata.class",
+            "macaloton/diagnostics/BuildMetadata$Info.class",
+            "macaloton/diagnostics/MacalotonDiagnosticLog.class",
             "macaloton/whisper/WhisperParser.class",
             "macaloton/api/utils/BlockOptionalMeta.class",
             "macaloton/utils/accessor/IChunkArray.class",
@@ -98,6 +101,8 @@ public final class PackagingVerifier {
             "macaloton/llm/LlmRouter.class",
             "macaloton/safety/HookCircuitBreaker.class",
             "macaloton/safety/SurvivalFailsafe.class",
+            "macaloton/diagnostics/BuildMetadata.class",
+            "macaloton/diagnostics/MacalotonDiagnosticLog.class",
             "macaloton/config/MacalotonConfigManager.class"
     );
 

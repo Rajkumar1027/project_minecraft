@@ -29,6 +29,7 @@ import macaloton.api.process.IMacalotonProcess;
 import macaloton.MacalotonRuntime;
 import macaloton.config.MacalotonConfig;
 import macaloton.config.MacalotonConfigManager;
+import macaloton.diagnostics.BuildMetadata;
 import macaloton.llm.LlmRouter;
 import macaloton.llm.ProviderHealth;
 import macaloton.safety.HookCircuitBreaker;
@@ -39,9 +40,11 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
 
@@ -166,8 +169,10 @@ public class MacalotonCommand extends Command {
             MacalotonConfig cfg = cfgMgr.getConfig();
             LlmRouter router = runtime.getLlmRouter();
 
-            logDirect("  Automation: " + (cfg.isAutomationEnabled() ? "enabled" : "disabled")
-                    + " | Whisper Router: " + (cfg.isWhisperRouterEnabled() ? "enabled" : "disabled")
+            for (String line : formatDiagnosticsStatusLines(runtime.getBuildInfo(), cfgMgr, HookCircuitBreaker.global())) {
+                logDirect(line);
+            }
+            logDirect("  Whisper Router: " + (cfg.isWhisperRouterEnabled() ? "enabled" : "disabled")
                     + " | owners=" + cfg.getOwnerUsernames().size()
                     + " | gen=" + router.getCurrentGenerationId()
                     + " | failovers=" + router.getTotalFailovers()
@@ -193,6 +198,45 @@ public class MacalotonCommand extends Command {
         }
     }
 
+    public static List<String> formatDiagnosticsStatusLines(
+            BuildMetadata.Info buildInfo,
+            MacalotonConfigManager cfgMgr,
+            HookCircuitBreaker breaker
+    ) {
+        List<String> lines = new ArrayList<>();
+        String version = buildInfo != null ? buildInfo.version() : BuildMetadata.FALLBACK_VERSION;
+        String buildId = buildInfo != null ? buildInfo.buildId() : BuildMetadata.FALLBACK_BUILD_ID;
+        lines.add("  Build: v" + version + " | buildId=" + buildId);
+
+        MacalotonConfig cfg = cfgMgr != null ? cfgMgr.getConfig() : null;
+        MacalotonConfigManager.LoadState loadState = cfgMgr != null
+                ? cfgMgr.getConfigLoadState()
+                : MacalotonConfigManager.LoadState.NOT_LOADED;
+        String configSummary = switch (loadState) {
+            case LOADED -> "loaded";
+            case CREATED_DEFAULT -> "defaulted (created new config)";
+            case MIGRATED -> "loaded (migrated in memory)";
+            case DEFAULTED_ON_ERROR -> "defaulted (error fallback)";
+            case NOT_LOADED -> "not loaded";
+        };
+        boolean automationOn = cfg != null && cfg.isAutomationEnabled();
+        lines.add("  Config: " + configSummary + " (" + loadState.name() + ") | Automation: "
+                + (automationOn ? "enabled" : "disabled"));
+
+        if (breaker != null) {
+            Map<String, Long> failures = breaker.getFailureCountsSnapshot();
+            long totalFailures = 0L;
+            for (Long count : failures.values()) {
+                totalFailures += count;
+            }
+            List<String> disabled = breaker.getDisabledComponents();
+            lines.add("  Hook Guard: totalFailures=" + totalFailures
+                    + " | counters=" + failures
+                    + " | disabled=" + (disabled.isEmpty() ? "none" : disabled));
+        }
+        return lines;
+    }
+
     private void logSafetySummary(MacalotonRuntime runtime) {
         MacalotonConfig cfg = runtime.getConfigManager().getConfig();
         SafetyMonitor monitor = runtime.getSafetyMonitor();
@@ -206,9 +250,6 @@ public class MacalotonCommand extends Command {
                 cfg.getBlockedCommands().size(),
                 monitor.getBlockedCommandsCount(),
                 monitor.getFailsafeTriggersCount()));
-        HookCircuitBreaker breaker = HookCircuitBreaker.global();
-        logDirect("  Hook Guard: failures=" + breaker.getFailureCountsSnapshot()
-                + " | disabled=" + breaker.getDisabledComponents());
         List<SafetyMonitor.TriggerRecord> recent = monitor.getRecentTriggers();
         if (!recent.isEmpty()) {
             logDirect("  Recent Safety Triggers:");
@@ -266,9 +307,10 @@ public class MacalotonCommand extends Command {
     }
 
     private void logVersion() {
-        String version = getClass().getPackage().getImplementationVersion();
-        String displayVersion = version != null ? version : "0.1.0+mc26.2 (dev)";
-        logDirect("Macaloton v" + displayVersion + " (MC 26.2, built on Macaloton)");
+        BuildMetadata.Info info = (this.macaloton instanceof Macaloton impl)
+                ? impl.getMacalotonRuntime().getBuildInfo()
+                : BuildMetadata.resolve();
+        logDirect("Macaloton v" + info.version() + " [buildId=" + info.buildId() + "] (MC 26.2, based on Baritone LGPL-3.0)");
     }
 
     @Override

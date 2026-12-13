@@ -17,6 +17,7 @@
 
 package macaloton.safety;
 
+import macaloton.diagnostics.MacalotonDiagnosticLog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -43,12 +44,37 @@ public final class HookCircuitBreaker {
     public static final int DEFAULT_MAX_FAILURES_IN_WINDOW = 5;
     public static final long DEFAULT_WINDOW_MS = 10_000L;
 
+    public interface DiagnosticSink {
+        void onHookFailure(String component, String exceptionType, long totalCount);
+
+        void onCircuitBreakerTripped(String component, int failuresInWindow, long windowMs);
+    }
+
+    private static final DiagnosticSink GLOBAL_DIAGNOSTIC_SINK = new DiagnosticSink() {
+        @Override
+        public void onHookFailure(String component, String exceptionType, long totalCount) {
+            MacalotonDiagnosticLog log = MacalotonDiagnosticLog.global();
+            if (log != null) {
+                log.logHookFailure(component, exceptionType, totalCount);
+            }
+        }
+
+        @Override
+        public void onCircuitBreakerTripped(String component, int failuresInWindow, long windowMs) {
+            MacalotonDiagnosticLog log = MacalotonDiagnosticLog.global();
+            if (log != null) {
+                log.logCircuitBreakerTripped(component, failuresInWindow, windowMs);
+            }
+        }
+    };
+
     private static final Logger LOGGER = LoggerFactory.getLogger("Macaloton");
     private static final HookCircuitBreaker GLOBAL = new HookCircuitBreaker(
             DEFAULT_MAX_FAILURES_IN_WINDOW,
             DEFAULT_WINDOW_MS,
             System::currentTimeMillis,
-            LOGGER::warn
+            LOGGER::warn,
+            GLOBAL_DIAGNOSTIC_SINK
     );
 
     private static final class ComponentState {
@@ -61,6 +87,7 @@ public final class HookCircuitBreaker {
     private final long windowMs;
     private final LongSupplier clockMs;
     private final Consumer<String> warningSink;
+    private final DiagnosticSink diagnosticSink;
     private final ConcurrentHashMap<String, ComponentState> states = new ConcurrentHashMap<>();
 
     public HookCircuitBreaker(
@@ -68,6 +95,16 @@ public final class HookCircuitBreaker {
             long windowMs,
             LongSupplier clockMs,
             Consumer<String> warningSink
+    ) {
+        this(maxFailuresInWindow, windowMs, clockMs, warningSink, null);
+    }
+
+    public HookCircuitBreaker(
+            int maxFailuresInWindow,
+            long windowMs,
+            LongSupplier clockMs,
+            Consumer<String> warningSink,
+            DiagnosticSink diagnosticSink
     ) {
         if (maxFailuresInWindow < 1) {
             throw new IllegalArgumentException("maxFailuresInWindow must be >= 1");
@@ -79,6 +116,7 @@ public final class HookCircuitBreaker {
         this.windowMs = windowMs;
         this.clockMs = Objects.requireNonNull(clockMs, "clockMs");
         this.warningSink = Objects.requireNonNull(warningSink, "warningSink");
+        this.diagnosticSink = diagnosticSink;
     }
 
     public static HookCircuitBreaker global() {
@@ -120,6 +158,9 @@ public final class HookCircuitBreaker {
         this.warningSink.accept(
                 "Macaloton hook failure component=" + component + " exception=" + exceptionType + " count=" + total
         );
+        if (this.diagnosticSink != null) {
+            this.diagnosticSink.onHookFailure(component, exceptionType, total);
+        }
 
         long now = this.clockMs.getAsLong();
         boolean tripNow = false;
@@ -143,6 +184,9 @@ public final class HookCircuitBreaker {
                             + " windowMs=" + this.windowMs
                             + "; disabled for session"
             );
+            if (this.diagnosticSink != null) {
+                this.diagnosticSink.onCircuitBreakerTripped(component, windowCount, this.windowMs);
+            }
         }
     }
 
