@@ -96,6 +96,9 @@ public final class InputOverrideHandler extends Behavior implements IInputOverri
         if (inControl()) {
             if (ctx.player().input.getClass() != PlayerMovementInput.class) {
                 ctx.player().input = new PlayerMovementInput(this);
+            } else {
+                // Keep keyPresses and moveVector current before LocalPlayer.aiStep() checks hasForwardImpulse()/jump/shift.
+                ctx.player().input.tick();
             }
         } else {
             if (ctx.player().input.getClass() == PlayerMovementInput.class) { // allow other movement inputs that aren't this one, e.g. for a freecam
@@ -107,7 +110,7 @@ public final class InputOverrideHandler extends Behavior implements IInputOverri
     }
 
     private boolean inControl() {
-        for (Input input : new Input[]{Input.MOVE_FORWARD, Input.MOVE_BACK, Input.MOVE_LEFT, Input.MOVE_RIGHT, Input.SNEAK, Input.JUMP}) {
+        for (Input input : new Input[]{Input.MOVE_FORWARD, Input.MOVE_BACK, Input.MOVE_LEFT, Input.MOVE_RIGHT, Input.SNEAK, Input.JUMP, Input.SPRINT}) {
             if (isInputForcedDown(input)) {
                 return true;
             }

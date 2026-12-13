@@ -23,6 +23,7 @@ import macaloton.api.behavior.ILookBehavior;
 import macaloton.api.behavior.look.IAimProcessor;
 import macaloton.api.behavior.look.ITickableAimProcessor;
 import macaloton.api.event.events.*;
+import macaloton.api.event.events.type.EventState;
 import macaloton.api.utils.IPlayerContext;
 import macaloton.api.utils.Rotation;
 import macaloton.behavior.look.ForkableRandom;
@@ -40,11 +41,6 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
     private Target target;
 
     /**
-     * The rotation known to the server. Returned by {@link #getEffectiveRotation()} for use in {@link IPlayerContext}.
-     */
-    private Rotation serverRotation;
-
-    /**
      * The last player rotation. Used to restore the player's angle when using free look.
      *
      * @see Settings#freeLook
@@ -52,15 +48,12 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
     private Rotation prevRotation;
 
     private final AimProcessor processor;
-
-    private final Deque<Float> smoothYawBuffer;
-    private final Deque<Float> smoothPitchBuffer;
+    private final SmoothLookController smoothLookController;
 
     public LookBehavior(Macaloton macaloton) {
         super(macaloton);
         this.processor = new AimProcessor(macaloton.getPlayerContext());
-        this.smoothYawBuffer = new ArrayDeque<>();
-        this.smoothPitchBuffer = new ArrayDeque<>();
+        this.smoothLookController = new SmoothLookController();
     }
 
     @Override
@@ -84,6 +77,10 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
     public void onPlayerUpdate(PlayerUpdateEvent event) {
 
         if (this.target == null) {
+            if (event.getState() == EventState.POST) {
+                this.prevRotation = null;
+                this.smoothLookController.onIdlePost();
+            }
             return;
         }
 
@@ -96,6 +93,7 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
 
                 this.prevRotation = new Rotation(ctx.player().getYRot(), ctx.player().getXRot());
                 final Rotation actual = this.processor.peekRotation(this.target.rotation);
+                this.smoothLookController.recordServerRotation(actual);
                 ctx.player().setYRot(actual.getYaw());
                 ctx.player().setXRot(actual.getPitch());
                 break;
@@ -103,26 +101,28 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
             case POST: {
                 // Reset the player's rotations back to their original values
                 if (this.prevRotation != null) {
-                    this.smoothYawBuffer.addLast(this.target.rotation.getYaw());
-                    while (this.smoothYawBuffer.size() > Macaloton.settings().smoothLookTicks.value) {
-                        this.smoothYawBuffer.removeFirst();
-                    }
-                    this.smoothPitchBuffer.addLast(this.target.rotation.getPitch());
-                    while (this.smoothPitchBuffer.size() > Macaloton.settings().smoothLookTicks.value) {
-                        this.smoothPitchBuffer.removeFirst();
-                    }
-                    if (this.target.mode == Target.Mode.SERVER) {
-                        ctx.player().setYRot(this.prevRotation.getYaw());
-                        ctx.player().setXRot(this.prevRotation.getPitch());
-                    } else if (ctx.player().isFallFlying() ? Macaloton.settings().elytraSmoothLook.value : Macaloton.settings().smoothLook.value) {
-                        ctx.player().setYRot((float) this.smoothYawBuffer.stream().mapToDouble(d -> d).average().orElse(this.prevRotation.getYaw()));
-                        if (ctx.player().isFallFlying()) {
-                            ctx.player().setXRot((float) this.smoothPitchBuffer.stream().mapToDouble(d -> d).average().orElse(this.prevRotation.getPitch()));
-                        }
+                    final boolean fallFlying = ctx.player().isFallFlying();
+                    final boolean useSmoothLook = fallFlying
+                            ? Macaloton.settings().elytraSmoothLook.value
+                            : Macaloton.settings().smoothLook.value;
+                    final int bufferLimit = Math.max(1, Macaloton.settings().smoothLookTicks.value);
+                    Rotation visualRotation = this.smoothLookController.onTargetPost(
+                            this.prevRotation,
+                            this.target.rotation,
+                            this.target.mode == Target.Mode.SERVER,
+                            useSmoothLook,
+                            fallFlying,
+                            bufferLimit
+                    );
+                    if (visualRotation != null) {
+                        ctx.player().setYRot(visualRotation.getYaw());
+                        ctx.player().setXRot(visualRotation.getPitch());
                     }
                     //ctx.player().xRotO = prevRotation.getPitch();
                     //ctx.player().yRotO = prevRotation.getYaw();
                     this.prevRotation = null;
+                } else {
+                    this.smoothLookController.clearOverrideOnly();
                 }
                 // The target is done being used for this game tick, so it can be invalidated
                 this.target = null;
@@ -141,14 +141,15 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
 
         final ServerboundMovePlayerPacket packet = (ServerboundMovePlayerPacket) event.getPacket();
         if (packet instanceof ServerboundMovePlayerPacket.Rot || packet instanceof ServerboundMovePlayerPacket.PosRot) {
-            this.serverRotation = new Rotation(packet.getYRot(0.0f), packet.getXRot(0.0f));
+            this.smoothLookController.recordServerRotation(new Rotation(packet.getYRot(0.0f), packet.getXRot(0.0f)));
         }
     }
 
     @Override
     public void onWorldEvent(WorldEvent event) {
-        this.serverRotation = null;
         this.target = null;
+        this.prevRotation = null;
+        this.smoothLookController.resetAll();
     }
 
     public void pig() {
@@ -159,11 +160,103 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
     }
 
     public Optional<Rotation> getEffectiveRotation() {
-        if (Macaloton.settings().freeLook.value) {
-            return Optional.ofNullable(this.serverRotation);
+        return this.smoothLookController.getEffectiveRotation(Macaloton.settings().freeLook.value);
+    }
+
+    /**
+     * Tracks visual rotation smoothing and server-side effective aim so {@code smoothLook=true}
+     * with {@code freeLook=false} eases the camera without lagging {@code playerRotations()} or raycasts.
+     */
+    static final class SmoothLookController {
+        private final Deque<Float> smoothYawBuffer = new ArrayDeque<>();
+        private final Deque<Float> smoothPitchBuffer = new ArrayDeque<>();
+        private Rotation serverRotation;
+        private boolean smoothLookOverrideActive;
+
+        void recordServerRotation(Rotation rotation) {
+            this.serverRotation = rotation;
         }
-        // If freeLook isn't on, just defer to the player's actual rotations
-        return Optional.empty();
+
+        Rotation onTargetPost(
+                Rotation prevRotation,
+                Rotation targetRotation,
+                boolean serverMode,
+                boolean useSmoothLook,
+                boolean fallFlying,
+                int bufferLimit
+        ) {
+            int limit = Math.max(1, bufferLimit);
+            if (useSmoothLook && this.smoothYawBuffer.isEmpty()) {
+                for (int i = 1; i < limit; i++) {
+                    this.smoothYawBuffer.addLast(prevRotation.getYaw());
+                    this.smoothPitchBuffer.addLast(prevRotation.getPitch());
+                }
+            }
+            this.smoothYawBuffer.addLast(targetRotation.getYaw());
+            while (this.smoothYawBuffer.size() > limit) {
+                this.smoothYawBuffer.removeFirst();
+            }
+            this.smoothPitchBuffer.addLast(targetRotation.getPitch());
+            while (this.smoothPitchBuffer.size() > limit) {
+                this.smoothPitchBuffer.removeFirst();
+            }
+            if (serverMode) {
+                this.smoothLookOverrideActive = false;
+                return prevRotation;
+            }
+            if (useSmoothLook) {
+                this.smoothLookOverrideActive = true;
+                float smoothedYaw = smoothYawAverage(this.smoothYawBuffer, prevRotation.getYaw());
+                float updatedPitch = fallFlying
+                        ? smoothPitchAverage(this.smoothPitchBuffer, prevRotation.getPitch())
+                        : (this.serverRotation != null ? this.serverRotation.getPitch() : prevRotation.getPitch());
+                return new Rotation(smoothedYaw, updatedPitch);
+            }
+            this.smoothLookOverrideActive = false;
+            return null;
+        }
+
+        void clearOverrideOnly() {
+            this.smoothLookOverrideActive = false;
+        }
+
+        void onIdlePost() {
+            this.smoothLookOverrideActive = false;
+            this.smoothYawBuffer.clear();
+            this.smoothPitchBuffer.clear();
+        }
+
+        void resetAll() {
+            this.serverRotation = null;
+            onIdlePost();
+        }
+
+        Optional<Rotation> getEffectiveRotation(boolean freeLook) {
+            if (freeLook || this.smoothLookOverrideActive) {
+                return Optional.ofNullable(this.serverRotation);
+            }
+            // If freeLook and smoothLook override aren't active, just defer to the player's actual rotations
+            return Optional.empty();
+        }
+    }
+
+    static float smoothYawAverage(Deque<Float> buffer, float fallback) {
+        if (buffer.isEmpty()) {
+            return fallback;
+        }
+        float reference = buffer.peekLast();
+        double sumDiff = 0.0;
+        for (float angle : buffer) {
+            sumDiff += Rotation.normalizeYaw(angle - reference);
+        }
+        return Rotation.normalizeYaw(reference + (float) (sumDiff / buffer.size()));
+    }
+
+    static float smoothPitchAverage(Deque<Float> buffer, float fallback) {
+        if (buffer.isEmpty()) {
+            return fallback;
+        }
+        return (float) buffer.stream().mapToDouble(d -> d).average().orElse(fallback);
     }
 
     @Override
@@ -224,8 +317,8 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
             desiredPitch += this.randomPitchOffset;
 
             return new Rotation(
-                    this.calculateMouseMove(prev.getYaw(), desiredYaw),
-                    this.calculateMouseMove(prev.getPitch(), desiredPitch)
+                    this.calculateMouseMove(prev.getYaw(), desiredYaw, true),
+                    this.calculateMouseMove(prev.getPitch(), desiredPitch, false)
             ).clamp();
         }
 
@@ -289,22 +382,25 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
             return pitch;
         }
 
-        private float calculateMouseMove(float current, float target) {
-            final float delta = target - current;
-            final double deltaPx = angleToMouse(delta); // yes, even the mouse movements use double
-            return current + mouseToAngle(deltaPx);
+        private float calculateMouseMove(float current, float target, boolean wrapYaw) {
+            return stepMouseAngle(current, target, wrapYaw, ctx.minecraft().options.sensitivity().get());
         }
+    }
 
-        private double angleToMouse(float angleDelta) {
-            final float minAngleChange = mouseToAngle(1);
-            return Math.round(angleDelta / minAngleChange);
+    static float stepMouseAngle(float current, float target, boolean wrapYaw, double sensitivity) {
+        final float delta = wrapYaw ? Rotation.normalizeYaw(target - current) : (target - current);
+        final float minAngleChange = mouseToAngle(1, sensitivity);
+        if (minAngleChange <= 0.0f || Math.abs(delta) < minAngleChange) {
+            return current + delta;
         }
+        final double deltaPx = Math.round(delta / minAngleChange); // yes, even the mouse movements use double
+        return deltaPx == 0.0d ? current + delta : current + mouseToAngle(deltaPx, sensitivity);
+    }
 
-        private float mouseToAngle(double mouseDelta) {
-            // casting float literals to double gets us the precise values used by mc
-            final double f = ctx.minecraft().options.sensitivity().get() * (double) 0.6f + (double) 0.2f;
-            return (float) (mouseDelta * f * f * f * 8.0d) * 0.15f; // yes, one double and one float scaling factor
-        }
+    private static float mouseToAngle(double mouseDelta, double sensitivity) {
+        // casting float literals to double gets us the precise values used by mc
+        final double f = sensitivity * (double) 0.6f + (double) 0.2f;
+        return (float) (mouseDelta * f * f * f * 8.0d) * 0.15f; // yes, one double and one float scaling factor
     }
 
     private static class Target {

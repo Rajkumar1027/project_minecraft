@@ -17,16 +17,20 @@
 
 package macaloton.utils;
 
+import macaloton.api.utils.IInputOverrideHandler;
 import macaloton.api.utils.input.Input;
 import net.minecraft.client.player.ClientInput;
 import net.minecraft.world.phys.Vec2;
 
 public class PlayerMovementInput extends ClientInput {
 
-    private final InputOverrideHandler handler;
+    private final IInputOverrideHandler handler;
 
-    PlayerMovementInput(InputOverrideHandler handler) {
+    public PlayerMovementInput(IInputOverrideHandler handler) {
         this.handler = handler;
+        // Populate keyPresses and moveVector immediately so LocalPlayer.aiStep() sees valid inputs on tick 0
+        // before calling input.tick() later in the step.
+        this.tick();
     }
 
     @Override
@@ -58,7 +62,7 @@ public class PlayerMovementInput extends ClientInput {
         boolean sneaking = handler.isInputForcedDown(Input.SNEAK);
         boolean sprinting = handler.isInputForcedDown(Input.SPRINT);
 
-        this.moveVector = new Vec2(leftImpulse, forwardImpulse);
+        this.moveVector = new Vec2(leftImpulse, forwardImpulse).normalized();
 
         this.keyPresses = new net.minecraft.world.entity.player.Input(up, down, left, right, jumping, sneaking, sprinting);
     }
