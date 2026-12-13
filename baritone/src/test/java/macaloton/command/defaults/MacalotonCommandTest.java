@@ -31,12 +31,16 @@ public class MacalotonCommandTest {
         assertTrue(MacalotonCommand.isRootCommand("macaloton\thelp"));
         assertFalse(MacalotonCommand.isRootCommand("macalotonx"));
         assertFalse(MacalotonCommand.isRootCommand("msg player hi"));
+        assertFalse(MacalotonCommand.isRootCommand("login SuperSecretPassword123"));
+        assertFalse(MacalotonCommand.isRootCommand("register Pass1 Pass1"));
         assertFalse(MacalotonCommand.isRootCommand(null));
 
         assertTrue(MacalotonCommand.isSlashCommandPrefix("/macaloton"));
         assertTrue(MacalotonCommand.isSlashCommandPrefix("/macaloton status"));
         assertFalse(MacalotonCommand.isSlashCommandPrefix("#macaloton status"));
         assertFalse(MacalotonCommand.isSlashCommandPrefix("/msg"));
+        assertFalse(MacalotonCommand.isSlashCommandPrefix("/login myPassword"));
+        assertFalse(MacalotonCommand.isSlashCommandPrefix("/register myPassword myPassword"));
         assertFalse(MacalotonCommand.isSlashCommandPrefix("/macaloton2"));
     }
 }

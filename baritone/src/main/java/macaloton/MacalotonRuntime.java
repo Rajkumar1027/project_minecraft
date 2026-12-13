@@ -32,6 +32,7 @@ import macaloton.config.MacalotonConfigManager;
 import macaloton.llm.LlmCommandPlan;
 import macaloton.llm.LlmRouter;
 import macaloton.safety.CommandGuardrail;
+import macaloton.safety.HookCircuitBreaker;
 import macaloton.safety.SafetyMonitor;
 import macaloton.safety.SurvivalFailsafe;
 import net.minecraft.ChatFormatting;
@@ -60,6 +61,13 @@ public class MacalotonRuntime {
 
     private static final long ECHO_GUARD_TTL_MS = 15_000L;
     private static final int MAX_WHISPER_REPLY_LENGTH = 200;
+    public static final int MAX_INCOMING_WHISPER_LENGTH = 2048;
+
+    public enum WhisperAction {
+        IGNORE,
+        KILL_SWITCH,
+        ROUTE_LLM
+    }
 
     private final Macaloton macaloton;
     private final Minecraft mc;
@@ -100,9 +108,11 @@ public class MacalotonRuntime {
 
             @Override
             public void onWorldEvent(WorldEvent event) {
-                if (event.getState() == EventState.POST) {
-                    disconnectInFlight.set(false);
-                }
+                HookCircuitBreaker.global().runGuarded("MacalotonRuntime.world", () -> {
+                    if (event != null && event.getState() == EventState.POST) {
+                        disconnectInFlight.set(false);
+                    }
+                });
             }
         };
     }
@@ -124,22 +134,110 @@ public class MacalotonRuntime {
         return null;
     }
 
-    private void evaluateSurvivalFailsafe() {
-        LocalPlayer player = this.mc.player;
-        ClientLevel level = this.mc.level;
-        if (player == null || level == null || player.isDeadOrDying() || this.disconnectInFlight.get()) {
-            return;
+    private boolean hasActiveTask() {
+        return this.macaloton.getPathingBehavior().isPathing()
+                || this.macaloton.getPathingControlManager().mostRecentInControl().isPresent();
+    }
+
+    public static boolean shouldEvaluateSurvivalFailsafe(MacalotonConfig config, boolean hasActiveTask) {
+        return config != null && config.isAutomationEnabled() && config.isSafetyEnabled() && hasActiveTask;
+    }
+
+    public static boolean isKillSwitchCommand(String rawBody) {
+        if (rawBody == null || rawBody.isBlank()) {
+            return false;
         }
-        SurvivalFailsafe.PlayerSnapshot snapshot = new SurvivalFailsafe.PlayerSnapshot(
-                player.getHealth(),
-                player.getFoodData().getFoodLevel(),
-                player.isInLava(),
-                player.getY(),
-                level.getMinY(),
-                player.isCreative() || player.isSpectator()
-        );
-        Optional<String> trigger = SurvivalFailsafe.evaluate(snapshot, this.configManager.getConfig());
-        trigger.ifPresent(this::triggerEmergencyDisconnect);
+        String normalized = rawBody.trim().replaceAll("\\s+", " ");
+        while (normalized.startsWith("#") || normalized.startsWith("/")) {
+            normalized = normalized.substring(1).trim();
+        }
+        return "macaloton stop".equalsIgnoreCase(normalized);
+    }
+
+    /**
+     * Classifies an incoming whisper strictly in safety priority order:
+     * world/player presence -> non-blank & length guard -> owner check -> kill switch -> automation/router enablement.
+     */
+    public static WhisperAction classifyIncomingWhisper(
+            boolean hasPlayerAndLevel,
+            MacalotonConfig config,
+            String sender,
+            String body
+    ) {
+        if (!hasPlayerAndLevel || sender == null || sender.isBlank() || body == null || body.isBlank()) {
+            return WhisperAction.IGNORE;
+        }
+        String trimmedBody = body.trim();
+        if (trimmedBody.isEmpty() || trimmedBody.length() > MAX_INCOMING_WHISPER_LENGTH) {
+            return WhisperAction.IGNORE;
+        }
+        if (config == null || config.getOwnerUsernames().isEmpty() || !config.isOwner(sender)) {
+            return WhisperAction.IGNORE;
+        }
+        if (isKillSwitchCommand(trimmedBody)) {
+            return WhisperAction.KILL_SWITCH;
+        }
+        if (!config.isAutomationEnabled() || !config.isWhisperRouterEnabled()) {
+            return WhisperAction.IGNORE;
+        }
+        return WhisperAction.ROUTE_LLM;
+    }
+
+    /**
+     * Unconditional emergency stop usable at any time (even while automation is disabled or hooks have tripped).
+     */
+    public void triggerKillSwitch() {
+        try {
+            this.llmRouter.bumpGeneration();
+        } catch (Throwable ignored) {
+        }
+        try {
+            this.macaloton.getPathingControlManager().cancelEverything();
+        } catch (Throwable t) {
+            HookCircuitBreaker.global().recordFailure("MacalotonRuntime.killSwitch", t);
+        }
+        try {
+            this.macaloton.getPathingBehavior().cancelEverything();
+        } catch (Throwable t) {
+            HookCircuitBreaker.global().recordFailure("MacalotonRuntime.killSwitch", t);
+        }
+        try {
+            this.macaloton.getInputOverrideHandler().clearAllKeys();
+        } catch (Throwable t) {
+            HookCircuitBreaker.global().recordFailure("MacalotonRuntime.killSwitch", t);
+        }
+        try {
+            LocalPlayer player = this.mc.player;
+            if (player != null && player.containerMenu != player.inventoryMenu) {
+                player.closeContainer();
+            }
+        } catch (Throwable t) {
+            HookCircuitBreaker.global().recordFailure("MacalotonRuntime.killSwitch", t);
+        }
+    }
+
+    private void evaluateSurvivalFailsafe() {
+        HookCircuitBreaker.global().runGuarded("MacalotonRuntime.failsafe", () -> {
+            LocalPlayer player = this.mc.player;
+            ClientLevel level = this.mc.level;
+            if (player == null || level == null || player.isDeadOrDying() || this.disconnectInFlight.get()) {
+                return;
+            }
+            MacalotonConfig config = this.configManager.getConfig();
+            if (!shouldEvaluateSurvivalFailsafe(config, hasActiveTask())) {
+                return;
+            }
+            SurvivalFailsafe.PlayerSnapshot snapshot = new SurvivalFailsafe.PlayerSnapshot(
+                    player.getHealth(),
+                    player.getFoodData().getFoodLevel(),
+                    player.isInLava(),
+                    player.getY(),
+                    level.getMinY(),
+                    player.isCreative() || player.isSpectator()
+            );
+            Optional<String> trigger = SurvivalFailsafe.evaluate(snapshot, config);
+            trigger.ifPresent(this::triggerEmergencyDisconnect);
+        });
     }
 
     private void triggerEmergencyDisconnect(String reason) {
@@ -169,65 +267,91 @@ public class MacalotonRuntime {
      * Handles an incoming whisper if it originates from a configured owner username.
      */
     public void onIncomingWhisper(String sender, String body) {
-        if (sender == null || sender.isBlank() || body == null || body.isBlank()) {
-            return;
-        }
+        boolean hasWorld = this.mc.player != null && this.mc.level != null;
         MacalotonConfig config = this.configManager.getConfig();
-        if (!config.isWhisperRouterEnabled() || !config.isOwner(sender)) {
+        WhisperAction action = classifyIncomingWhisper(hasWorld, config, sender, body);
+        if (action == WhisperAction.IGNORE) {
             return;
         }
-        String trimmedBody = body.trim();
-        if (isRecentOutgoingReply(sender, trimmedBody)) {
+        String trimmedSender = sender.trim();
+        if (action == WhisperAction.KILL_SWITCH) {
+            Runnable kill = () -> {
+                triggerKillSwitch();
+                sendWhisperReply(trimmedSender, "Macaloton stopped.");
+            };
+            if (this.mc.isSameThread()) {
+                kill.run();
+            } else {
+                this.mc.execute(kill);
+            }
             return;
         }
 
-        String prompt = buildPrompt(sender.trim(), trimmedBody);
-        this.llmRouter.routeAsync(prompt).thenAccept(outcome -> {
-            if (outcome.status() == LlmRouter.OutcomeStatus.SUPERSEDED) {
+        HookCircuitBreaker.global().runGuarded("MacalotonRuntime.whisper", () -> {
+            String trimmedBody = body.trim();
+            if (isRecentOutgoingReply(trimmedSender, trimmedBody)) {
                 return;
             }
-            this.mc.execute(() -> applyOutcomeOnClientThread(sender.trim(), outcome));
+            String prompt = buildPrompt(trimmedSender, trimmedBody);
+            this.llmRouter.routeAsync(prompt).whenComplete((outcome, err) -> {
+                if (err != null) {
+                    HookCircuitBreaker.global().recordFailure("LlmRouter", err);
+                    return;
+                }
+                if (outcome == null || outcome.status() == LlmRouter.OutcomeStatus.SUPERSEDED) {
+                    return;
+                }
+                this.mc.execute(() -> applyOutcomeOnClientThread(trimmedSender, outcome));
+            });
         });
     }
 
     private void applyOutcomeOnClientThread(String ownerSender, LlmRouter.RouteOutcome outcome) {
-        if (outcome.generationId() != this.llmRouter.getCurrentGenerationId()) {
-            return;
-        }
-        if (outcome.status() == LlmRouter.OutcomeStatus.FAILED) {
-            String err = outcome.error() != null ? outcome.error() : "Unknown LLM error";
-            Helper.HELPER.logDirect("Macaloton LLM whisper error: " + err, ChatFormatting.RED);
-            sendWhisperReply(ownerSender, "Macaloton error: " + err);
-            return;
-        }
-        LlmCommandPlan plan = outcome.plan();
-        if (plan == null) {
-            return;
-        }
-        MacalotonConfig cfg = this.configManager.getConfig();
-        List<String> blocked = new ArrayList<>();
-        for (String command : plan.getCommands()) {
-            if (command == null || command.isBlank()) {
-                continue;
+        HookCircuitBreaker.global().runGuarded("MacalotonRuntime.whisper", () -> {
+            if (this.mc.player == null || this.mc.level == null) {
+                return;
             }
-            CommandGuardrail.Decision decision = CommandGuardrail.evaluate(command, cfg);
-            if (decision.allowed()) {
-                this.macaloton.getGameEventHandler().onSendChatMessage(new ChatEvent(FORCE_COMMAND_PREFIX + decision.normalizedCommand()));
-            } else {
-                this.safetyMonitor.recordBlockedCommand(command, decision.reason());
-                blocked.add(decision.normalizedCommand().isEmpty() ? command : decision.normalizedCommand());
-                Helper.HELPER.logDirect("Blocked unsafe LLM command '" + command + "': " + decision.reason(), ChatFormatting.YELLOW);
+            MacalotonConfig cfg = this.configManager.getConfig();
+            if (cfg == null || !cfg.isAutomationEnabled() || !cfg.isWhisperRouterEnabled() || !cfg.isOwner(ownerSender)) {
+                return;
             }
-        }
-        if (!blocked.isEmpty()) {
-            String warning = "Blocked unsafe command(s): " + String.join(", ", blocked);
-            if (!plan.getReply().isBlank()) {
-                warning = warning + " | " + plan.getReply();
+            if (outcome.generationId() != this.llmRouter.getCurrentGenerationId()) {
+                return;
             }
-            sendWhisperReply(ownerSender, warning);
-        } else if (!plan.getReply().isBlank()) {
-            sendWhisperReply(ownerSender, plan.getReply());
-        }
+            if (outcome.status() == LlmRouter.OutcomeStatus.FAILED) {
+                String err = outcome.error() != null ? outcome.error() : "Unknown LLM error";
+                Helper.HELPER.logDirect("Macaloton LLM whisper error: " + err, ChatFormatting.RED);
+                sendWhisperReply(ownerSender, "Macaloton error: " + err);
+                return;
+            }
+            LlmCommandPlan plan = outcome.plan();
+            if (plan == null) {
+                return;
+            }
+            List<String> blocked = new ArrayList<>();
+            for (String command : plan.getCommands()) {
+                if (command == null || command.isBlank()) {
+                    continue;
+                }
+                CommandGuardrail.Decision decision = CommandGuardrail.evaluate(command, cfg);
+                if (decision.allowed()) {
+                    this.macaloton.getGameEventHandler().onSendChatMessage(new ChatEvent(FORCE_COMMAND_PREFIX + decision.normalizedCommand()));
+                } else {
+                    this.safetyMonitor.recordBlockedCommand(command, decision.reason());
+                    blocked.add(decision.normalizedCommand().isEmpty() ? command : decision.normalizedCommand());
+                    Helper.HELPER.logDirect("Blocked unsafe LLM command '" + command + "': " + decision.reason(), ChatFormatting.YELLOW);
+                }
+            }
+            if (!blocked.isEmpty()) {
+                String warning = "Blocked unsafe command(s): " + String.join(", ", blocked);
+                if (!plan.getReply().isBlank()) {
+                    warning = warning + " | " + plan.getReply();
+                }
+                sendWhisperReply(ownerSender, warning);
+            } else if (!plan.getReply().isBlank()) {
+                sendWhisperReply(ownerSender, plan.getReply());
+            }
+        });
     }
 
     private String buildPrompt(String sender, String whisperBody) {
@@ -251,16 +375,24 @@ public class MacalotonRuntime {
     }
 
     private void sendWhisperReply(String targetPlayer, String rawReply) {
-        LocalPlayer player = this.mc.player;
-        if (player == null || player.connection == null) {
-            return;
+        try {
+            LocalPlayer player = this.mc.player;
+            if (player == null || player.connection == null || targetPlayer == null || targetPlayer.isBlank()) {
+                return;
+            }
+            String safeTarget = targetPlayer.replaceAll("[\\r\\n\\s]+", "");
+            if (safeTarget.isEmpty()) {
+                return;
+            }
+            String sanitized = sanitizeWhisperText(rawReply);
+            if (sanitized.isEmpty()) {
+                return;
+            }
+            recordOutgoingReply(safeTarget, sanitized);
+            player.connection.sendCommand("msg " + safeTarget + " " + sanitized);
+        } catch (Throwable t) {
+            HookCircuitBreaker.global().recordFailure("MacalotonRuntime.whisperReply", t);
         }
-        String sanitized = sanitizeWhisperText(rawReply);
-        if (sanitized.isEmpty()) {
-            return;
-        }
-        recordOutgoingReply(targetPlayer, sanitized);
-        player.connection.sendCommand("msg " + targetPlayer + " " + sanitized);
     }
 
     static String sanitizeWhisperText(String rawReply) {

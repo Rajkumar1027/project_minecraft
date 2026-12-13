@@ -23,6 +23,7 @@ import macaloton.api.event.events.PlayerUpdateEvent;
 import macaloton.api.event.events.TickEvent;
 import macaloton.api.event.events.WorldEvent;
 import macaloton.api.event.events.type.EventState;
+import macaloton.safety.HookCircuitBreaker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.screens.Screen;
@@ -60,7 +61,7 @@ public class MixinMinecraft {
             at = @At("RETURN")
     )
     private void postInit(CallbackInfo ci) {
-        MacalotonAPI.getProvider().getPrimaryMacaloton();
+        HookCircuitBreaker.global().runGuarded("MixinMinecraft", () -> MacalotonAPI.getProvider().getPrimaryMacaloton());
     }
 
     @Inject(
@@ -81,14 +82,16 @@ public class MixinMinecraft {
             )
     )
     private void runTick(CallbackInfo ci) {
-        this.tickProvider = TickEvent.createNextProvider();
+        HookCircuitBreaker.global().runGuarded("MixinMinecraft", () -> {
+            this.tickProvider = TickEvent.createNextProvider();
 
-        for (IMacaloton macaloton : MacalotonAPI.getProvider().getAllMacalotons()) {
-            TickEvent.Type type = macaloton.getPlayerContext().player() != null && macaloton.getPlayerContext().world() != null
-                    ? TickEvent.Type.IN
-                    : TickEvent.Type.OUT;
-            macaloton.getGameEventHandler().onTick(this.tickProvider.apply(EventState.PRE, type));
-        }
+            for (IMacaloton macaloton : MacalotonAPI.getProvider().getAllMacalotons()) {
+                TickEvent.Type type = macaloton.getPlayerContext().player() != null && macaloton.getPlayerContext().world() != null
+                        ? TickEvent.Type.IN
+                        : TickEvent.Type.OUT;
+                macaloton.getGameEventHandler().onTick(this.tickProvider.apply(EventState.PRE, type));
+            }
+        });
     }
 
     @Inject(
@@ -99,14 +102,14 @@ public class MixinMinecraft {
         if (this.tickProvider == null) {
             return;
         }
-
-        for (IMacaloton macaloton : MacalotonAPI.getProvider().getAllMacalotons()) {
-            TickEvent.Type type = macaloton.getPlayerContext().player() != null && macaloton.getPlayerContext().world() != null
-                    ? TickEvent.Type.IN
-                    : TickEvent.Type.OUT;
-            macaloton.getGameEventHandler().onPostTick(this.tickProvider.apply(EventState.POST, type));
-        }
-
+        HookCircuitBreaker.global().runGuarded("MixinMinecraft", () -> {
+            for (IMacaloton macaloton : MacalotonAPI.getProvider().getAllMacalotons()) {
+                TickEvent.Type type = macaloton.getPlayerContext().player() != null && macaloton.getPlayerContext().world() != null
+                        ? TickEvent.Type.IN
+                        : TickEvent.Type.OUT;
+                macaloton.getGameEventHandler().onPostTick(this.tickProvider.apply(EventState.POST, type));
+            }
+        });
         this.tickProvider = null;
     }
 
@@ -119,12 +122,14 @@ public class MixinMinecraft {
             )
     )
     private void postUpdateEntities(CallbackInfo ci) {
-        IMacaloton macaloton = MacalotonAPI.getProvider().getMacalotonForPlayer(this.player);
-        if (macaloton != null) {
-            // Intentionally call this after all entities have been updated. That way, any modification to rotations
-            // can be recognized by other entity code. (Fireworks and Pigs, for example)
-            macaloton.getGameEventHandler().onPlayerUpdate(new PlayerUpdateEvent(EventState.POST));
-        }
+        HookCircuitBreaker.global().runGuarded("MixinMinecraft", () -> {
+            IMacaloton macaloton = MacalotonAPI.getProvider().getMacalotonForPlayer(this.player);
+            if (macaloton != null) {
+                // Intentionally call this after all entities have been updated. That way, any modification to rotations
+                // can be recognized by other entity code. (Fireworks and Pigs, for example)
+                macaloton.getGameEventHandler().onPlayerUpdate(new PlayerUpdateEvent(EventState.POST));
+            }
+        });
     }
 
     @Inject(
@@ -138,13 +143,10 @@ public class MixinMinecraft {
         }
 
         // mc.world changing is only the primary macaloton
-
-        MacalotonAPI.getProvider().getPrimaryMacaloton().getGameEventHandler().onWorldEvent(
-                new WorldEvent(
-                        world,
-                        EventState.PRE
-                )
-        );
+        HookCircuitBreaker.global().runGuarded("MixinMinecraft", () ->
+                MacalotonAPI.getProvider().getPrimaryMacaloton().getGameEventHandler().onWorldEvent(
+                        new WorldEvent(world, EventState.PRE)
+                ));
     }
 
     @Inject(
@@ -155,12 +157,10 @@ public class MixinMinecraft {
         // still fire event for both null, as that means we've just finished exiting a world
 
         // mc.world changing is only the primary macaloton
-        MacalotonAPI.getProvider().getPrimaryMacaloton().getGameEventHandler().onWorldEvent(
-                new WorldEvent(
-                        world,
-                        EventState.POST
-                )
-        );
+        HookCircuitBreaker.global().runGuarded("MixinMinecraft", () ->
+                MacalotonAPI.getProvider().getPrimaryMacaloton().getGameEventHandler().onWorldEvent(
+                        new WorldEvent(world, EventState.POST)
+                ));
     }
 
     @Redirect(
@@ -183,8 +183,13 @@ public class MixinMinecraft {
     )
     private Screen passEvents(Gui gui) {
         // allow user input is only the primary macaloton
-        if (MacalotonAPI.getProvider().getPrimaryMacaloton().getPathingBehavior().isPathing() && player != null) {
-            return null;
+        try {
+            if (player != null && !HookCircuitBreaker.global().isDisabled("MixinMinecraft")
+                    && MacalotonAPI.getProvider().getPrimaryMacaloton().getPathingBehavior().isPathing()) {
+                return null;
+            }
+        } catch (Throwable t) {
+            HookCircuitBreaker.global().recordFailure("MixinMinecraft", t);
         }
         return gui.screen();
     }

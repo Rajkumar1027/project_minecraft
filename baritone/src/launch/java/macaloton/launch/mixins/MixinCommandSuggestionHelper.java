@@ -23,6 +23,8 @@ import com.mojang.brigadier.ParseResults;
 import com.mojang.brigadier.context.StringRange;
 import com.mojang.brigadier.suggestion.Suggestion;
 import com.mojang.brigadier.suggestion.Suggestions;
+import macaloton.safety.HookCircuitBreaker;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.CommandSuggestions;
 import net.minecraft.client.gui.components.EditBox;
 import org.spongepowered.asm.mixin.Final;
@@ -70,46 +72,60 @@ public class MixinCommandSuggestionHelper {
             cancellable = true
     )
     private void preUpdateSuggestion(CallbackInfo ci) {
-        // Anything that is present in the input text before the cursor position
-        String prefix = this.input.getValue().substring(0, Math.min(this.input.getValue().length(), this.input.getCursorPosition()));
+        HookCircuitBreaker.global().runGuarded("MixinCommandSuggestionHelper", () -> {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null || mc.player == null || mc.level == null || this.input == null) {
+                return;
+            }
+            String value = this.input.getValue();
+            if (value == null) {
+                return;
+            }
+            int cursor = this.input.getCursorPosition();
+            if (cursor < 0) {
+                return;
+            }
+            // Anything that is present in the input text before the cursor position
+            String prefix = value.substring(0, Math.min(value.length(), cursor));
 
-        TabCompleteEvent event = new TabCompleteEvent(prefix);
-        MacalotonAPI.getProvider().getPrimaryMacaloton().getGameEventHandler().onPreTabComplete(event);
+            TabCompleteEvent event = new TabCompleteEvent(prefix);
+            MacalotonAPI.getProvider().getPrimaryMacaloton().getGameEventHandler().onPreTabComplete(event);
 
-        if (event.isCancelled()) {
-            ci.cancel();
-            return;
-        }
-
-        if (event.completions != null) {
-            ci.cancel();
-
-            this.currentParse = null; // stop coloring
-
-            if (this.keepSuggestions) { // Supress suggestions update when cycling suggestions.
+            if (event.isCancelled()) {
+                ci.cancel();
                 return;
             }
 
-            this.input.setSuggestion(null); // clear old suggestions
-            this.suggestions = null;
-            // TODO: Support populating the command usage
-            this.commandUsage.clear();
+            if (event.completions != null) {
+                ci.cancel();
 
-            if (event.completions.length == 0) {
-                this.pendingSuggestions = Suggestions.empty();
-            } else {
-                StringRange range = StringRange.between(prefix.lastIndexOf(" ") + 1, prefix.length()); // if there is no space this starts at 0
+                this.currentParse = null; // stop coloring
 
-                List<Suggestion> suggestionList = Stream.of(event.completions)
-                        .map(s -> new Suggestion(range, s))
-                        .collect(Collectors.toList());
+                if (this.keepSuggestions) { // Supress suggestions update when cycling suggestions.
+                    return;
+                }
 
-                Suggestions suggestions = new Suggestions(range, suggestionList);
+                this.input.setSuggestion(null); // clear old suggestions
+                this.suggestions = null;
+                // TODO: Support populating the command usage
+                this.commandUsage.clear();
 
-                this.pendingSuggestions = new CompletableFuture<>();
-                this.pendingSuggestions.complete(suggestions);
+                if (event.completions.length == 0) {
+                    this.pendingSuggestions = Suggestions.empty();
+                } else {
+                    StringRange range = StringRange.between(prefix.lastIndexOf(" ") + 1, prefix.length()); // if there is no space this starts at 0
+
+                    List<Suggestion> suggestionList = Stream.of(event.completions)
+                            .map(s -> new Suggestion(range, s))
+                            .collect(Collectors.toList());
+
+                    Suggestions suggestions = new Suggestions(range, suggestionList);
+
+                    this.pendingSuggestions = new CompletableFuture<>();
+                    this.pendingSuggestions.complete(suggestions);
+                }
+                ((CommandSuggestions) (Object) this).showSuggestions(true); // actually populate the suggestions list from the suggestions future
             }
-            ((CommandSuggestions) (Object) this).showSuggestions(true); // actually populate the suggestions list from the suggestions future
-        }
+        });
     }
 }

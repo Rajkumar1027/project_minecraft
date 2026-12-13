@@ -40,7 +40,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -85,8 +88,11 @@ public class LlmRouter {
         }
     }
 
+    private static final Executor DEFAULT_ASYNC_EXECUTOR = createDefaultExecutor();
+
     private final MacalotonConfigManager configManager;
     private final Transport transport;
+    private final Executor asyncExecutor;
     private final AtomicLong generationCounter = new AtomicLong(0);
     private final AtomicLong totalFailovers = new AtomicLong(0);
     private final AtomicLong supersededCount = new AtomicLong(0);
@@ -94,12 +100,26 @@ public class LlmRouter {
     private volatile String activeProviderName;
 
     public LlmRouter(MacalotonConfigManager configManager) {
-        this(configManager, new HttpClientTransport());
+        this(configManager, new HttpClientTransport(), DEFAULT_ASYNC_EXECUTOR);
     }
 
     public LlmRouter(MacalotonConfigManager configManager, Transport transport) {
+        this(configManager, transport, DEFAULT_ASYNC_EXECUTOR);
+    }
+
+    public LlmRouter(MacalotonConfigManager configManager, Transport transport, Executor asyncExecutor) {
         this.configManager = Objects.requireNonNull(configManager, "configManager");
         this.transport = Objects.requireNonNull(transport, "transport");
+        this.asyncExecutor = Objects.requireNonNull(asyncExecutor, "asyncExecutor");
+    }
+
+    private static Executor createDefaultExecutor() {
+        AtomicInteger ids = new AtomicInteger(1);
+        return Executors.newCachedThreadPool(runnable -> {
+            Thread thread = new Thread(runnable, "macaloton-llm-" + ids.getAndIncrement());
+            thread.setDaemon(true);
+            return thread;
+        });
     }
 
     /**
@@ -154,18 +174,22 @@ public class LlmRouter {
      */
     public CompletableFuture<RouteOutcome> routeAsync(String userMessage) {
         long gen = this.generationCounter.incrementAndGet();
-        MacalotonConfig cfg = this.configManager.getConfig();
-        List<ProviderConfig> enabledProviders = new ArrayList<>();
-        for (ProviderConfig p : cfg.getProviders()) {
-            if (p != null && p.isEnabled()) {
-                enabledProviders.add(p);
+        return CompletableFuture.supplyAsync(() -> {
+            MacalotonConfig cfg = this.configManager.getConfig();
+            if (cfg == null) {
+                return CompletableFuture.completedFuture(RouteOutcome.failed(gen, "Config unavailable"));
             }
-        }
-        if (enabledProviders.isEmpty()) {
-            return CompletableFuture.completedFuture(RouteOutcome.failed(gen, "No enabled LLM providers configured"));
-        }
-
-        return tryProviderAt(gen, cfg, userMessage, enabledProviders, 0, "No provider attempted");
+            List<ProviderConfig> enabledProviders = new ArrayList<>();
+            for (ProviderConfig p : cfg.getProviders()) {
+                if (p != null && p.isEnabled()) {
+                    enabledProviders.add(p);
+                }
+            }
+            if (enabledProviders.isEmpty()) {
+                return CompletableFuture.completedFuture(RouteOutcome.failed(gen, "No enabled LLM providers configured"));
+            }
+            return tryProviderAt(gen, cfg, userMessage, enabledProviders, 0, "No provider attempted");
+        }, this.asyncExecutor).thenCompose(future -> future);
     }
 
     private CompletableFuture<RouteOutcome> tryProviderAt(
@@ -232,6 +256,9 @@ public class LlmRouter {
                         Throwable cause = unwrap(throwable);
                         return failOrFailover(gen, cfg, userMessage, providers, index, health, 0, latencyMs, classifyThrowable(cause), true);
                     }
+                    if (result == null) {
+                        return failOrFailover(gen, cfg, userMessage, providers, index, health, 0, latencyMs, "Null HTTP response", true);
+                    }
 
                     int status = result.statusCode();
                     if (status >= 200 && status < 300) {
@@ -241,8 +268,8 @@ public class LlmRouter {
                             health.recordSuccess(status, latencyMs);
                             this.activeProviderName = provider.getName();
                             return CompletableFuture.completedFuture(RouteOutcome.success(gen, provider.getName(), plan));
-                        } catch (Exception parseErr) {
-                            String err = "Invalid JSON plan (" + parseErr.getMessage() + ")";
+                        } catch (Throwable parseErr) {
+                            String err = "Invalid JSON plan (" + parseErr.getClass().getSimpleName() + ")";
                             return failOrFailover(gen, cfg, userMessage, providers, index, health, status, latencyMs, err, true);
                         }
                     }
@@ -309,26 +336,44 @@ public class LlmRouter {
      */
     public static final class HttpClientTransport implements Transport {
 
-        private final HttpClient client;
+        private volatile HttpClient client;
 
         public HttpClientTransport() {
-            this.client = HttpClient.newBuilder()
-                    .connectTimeout(Duration.ofSeconds(10))
-                    .build();
+        }
+
+        private HttpClient getOrCreateClient() {
+            HttpClient existing = this.client;
+            if (existing != null) {
+                return existing;
+            }
+            synchronized (this) {
+                if (this.client == null) {
+                    this.client = HttpClient.newBuilder()
+                            .connectTimeout(Duration.ofSeconds(10))
+                            .build();
+                }
+                return this.client;
+            }
         }
 
         @Override
         public CompletableFuture<HttpResult> send(String url, String apiKey, String bodyJson, int timeoutMs) {
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
-                    .timeout(Duration.ofMillis(Math.max(1000, timeoutMs)))
-                    .header("Content-Type", "application/json")
-                    .header("Authorization", "Bearer " + apiKey)
-                    .POST(HttpRequest.BodyPublishers.ofString(bodyJson, StandardCharsets.UTF_8))
-                    .build();
+            try {
+                URI uri = URI.create(url);
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(uri)
+                        .timeout(Duration.ofMillis(Math.max(1000, timeoutMs)))
+                        .header("Content-Type", "application/json")
+                        .header("Authorization", "Bearer " + apiKey)
+                        .POST(HttpRequest.BodyPublishers.ofString(bodyJson, StandardCharsets.UTF_8))
+                        .build();
 
-            return this.client.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
-                    .thenApply(resp -> new HttpResult(resp.statusCode(), resp.body()));
+                return getOrCreateClient()
+                        .sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+                        .thenApply(resp -> new HttpResult(resp.statusCode(), resp.body()));
+            } catch (Throwable t) {
+                return CompletableFuture.failedFuture(t);
+            }
         }
     }
 }

@@ -23,6 +23,7 @@ import macaloton.api.event.events.PlayerUpdateEvent;
 import macaloton.api.event.events.SprintStateEvent;
 import macaloton.api.event.events.type.EventState;
 import macaloton.behavior.LookBehavior;
+import macaloton.safety.HookCircuitBreaker;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.entity.player.Input;
@@ -99,6 +100,9 @@ public class MixinClientPlayerEntity {
     )
     @Group(name = "mayFly", min = 1, max = 1)
     private boolean onMayFlyNeoforge(LocalPlayer instance) throws Throwable {
+        if (MAY_FLY == null) {
+            return instance != null && instance.getAbilities().mayfly;
+        }
         IMacaloton macaloton = MacalotonAPI.getProvider().getMacalotonForPlayer((LocalPlayer) (Object) this);
         if (macaloton == null) {
             return (boolean) MAY_FLY.invokeExact(instance);
@@ -114,18 +118,24 @@ public class MixinClientPlayerEntity {
             )
     )
     private boolean redirectSprintInput(final Input instance) {
-        IMacaloton macaloton = MacalotonAPI.getProvider().getMacalotonForPlayer((LocalPlayer) (Object) this);
-        if (macaloton == null) {
-            return instance.sprint();
-        }
-        SprintStateEvent event = new SprintStateEvent();
-        macaloton.getGameEventHandler().onPlayerSprintState(event);
-        if (event.getState() != null) {
-            return event.getState();
-        }
-        if (macaloton != MacalotonAPI.getProvider().getPrimaryMacaloton()) {
-            // hitting control shouldn't make all bots sprint
-            return false;
+        try {
+            if (!HookCircuitBreaker.global().isDisabled("MixinClientPlayerEntity")) {
+                IMacaloton macaloton = MacalotonAPI.getProvider().getMacalotonForPlayer((LocalPlayer) (Object) this);
+                if (macaloton == null) {
+                    return instance.sprint();
+                }
+                SprintStateEvent event = new SprintStateEvent();
+                macaloton.getGameEventHandler().onPlayerSprintState(event);
+                if (event.getState() != null) {
+                    return event.getState();
+                }
+                if (macaloton != MacalotonAPI.getProvider().getPrimaryMacaloton()) {
+                    // hitting control shouldn't make all bots sprint
+                    return false;
+                }
+            }
+        } catch (Throwable t) {
+            HookCircuitBreaker.global().recordFailure("MixinClientPlayerEntity", t);
         }
         return instance.sprint();
     }
@@ -137,10 +147,12 @@ public class MixinClientPlayerEntity {
             )
     )
     private void updateRidden(CallbackInfo cb) {
-        IMacaloton macaloton = MacalotonAPI.getProvider().getMacalotonForPlayer((LocalPlayer) (Object) this);
-        if (macaloton != null) {
-            ((LookBehavior) macaloton.getLookBehavior()).pig();
-        }
+        HookCircuitBreaker.global().runGuarded("MixinClientPlayerEntity", () -> {
+            IMacaloton macaloton = MacalotonAPI.getProvider().getMacalotonForPlayer((LocalPlayer) (Object) this);
+            if (macaloton != null) {
+                ((LookBehavior) macaloton.getLookBehavior()).pig();
+            }
+        });
     }
 
     @Redirect(

@@ -4,3 +4,7 @@ build/
 dist/
 *.jar
 config/macaloton/secrets.json
+
+bin/
+
+bin/

@@ -20,6 +20,7 @@ package macaloton.launch.mixins;
 import macaloton.api.MacalotonAPI;
 import macaloton.api.IMacaloton;
 import macaloton.api.event.events.ChatEvent;
+import macaloton.safety.HookCircuitBreaker;
 import macaloton.utils.accessor.IGuiScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -44,10 +45,15 @@ public abstract class MixinScreen implements IGuiScreen {
         if (!command.startsWith(FORCE_COMMAND_PREFIX)) {
             return;
         }
-        IMacaloton macaloton = MacalotonAPI.getProvider().getPrimaryMacaloton();
-        if (macaloton != null) {
-            macaloton.getGameEventHandler().onSendChatMessage(new ChatEvent(command));
-        }
-        ci.cancel();
+        HookCircuitBreaker.global().runGuarded("MixinScreen", () -> {
+            if (minecraft == null || minecraft.player == null || minecraft.level == null) {
+                return;
+            }
+            IMacaloton macaloton = MacalotonAPI.getProvider().getMacalotonForPlayer(minecraft.player);
+            if (macaloton != null) {
+                macaloton.getGameEventHandler().onSendChatMessage(new ChatEvent(command));
+            }
+            ci.cancel();
+        });
     }
 }

@@ -99,21 +99,35 @@ public final class LlmCommandPlan {
         if (responseBody == null || responseBody.isBlank()) {
             throw new IllegalArgumentException("Empty HTTP response body");
         }
-        JsonElement root = JsonParser.parseString(responseBody);
+        JsonElement root;
+        try {
+            root = JsonParser.parseString(responseBody);
+        } catch (JsonParseException e) {
+            throw new IllegalArgumentException("Malformed HTTP JSON response", e);
+        }
         if (!root.isJsonObject()) {
             throw new IllegalArgumentException("Response body is not a JSON object");
         }
         JsonObject obj = root.getAsJsonObject();
-        JsonArray choices = obj.getAsJsonArray("choices");
-        if (choices == null || choices.isEmpty()) {
+        JsonElement choicesElem = obj.get("choices");
+        if (choicesElem == null || !choicesElem.isJsonArray()) {
             throw new IllegalArgumentException("Response missing 'choices' array");
         }
-        JsonObject first = choices.get(0).getAsJsonObject();
-        JsonObject message = first.getAsJsonObject("message");
-        if (message == null || !message.has("content") || message.get("content").isJsonNull()) {
-            throw new IllegalArgumentException("Response choice missing 'message.content'");
+        JsonArray choices = choicesElem.getAsJsonArray();
+        if (choices.isEmpty() || !choices.get(0).isJsonObject()) {
+            throw new IllegalArgumentException("Response missing valid first choice");
         }
-        return message.get("content").getAsString();
+        JsonObject first = choices.get(0).getAsJsonObject();
+        JsonElement messageElem = first.get("message");
+        if (messageElem == null || !messageElem.isJsonObject()) {
+            throw new IllegalArgumentException("Response choice missing 'message' object");
+        }
+        JsonObject message = messageElem.getAsJsonObject();
+        JsonElement contentElem = message.get("content");
+        if (contentElem == null || !contentElem.isJsonPrimitive() || !((JsonPrimitive) contentElem).isString()) {
+            throw new IllegalArgumentException("Response choice missing string 'message.content'");
+        }
+        return contentElem.getAsString();
     }
 
     private static String stripOuterCodeFence(String text) {

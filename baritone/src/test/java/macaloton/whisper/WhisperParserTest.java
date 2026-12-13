@@ -54,5 +54,13 @@ public class WhisperParserTest {
         assertNull(WhisperParser.parseSystemWhisper("[me -> Alice] hello", "Bot"));
         assertNull(WhisperParser.parseSystemWhisper("[Alice -> SomeoneElse] hi", "Bot"));
         assertNull(WhisperParser.parseSystemWhisper("", "Bot"));
+        assertNull(WhisperParser.parseSystemWhisper(null, "Bot"));
+        assertNull(WhisperParser.parseSystemWhisper("   ", null));
+        assertNull(WhisperParser.parseSystemWhisper("§7§l   ", "Bot"));
+        assertNull(WhisperParser.parseSystemWhisper("[ -> Bot] missing sender", "Bot"));
+        assertNull(WhisperParser.parseSystemWhisper("[Alice -> ] missing target", "Bot"));
+        assertNull(WhisperParser.parseSystemWhisper("From : empty sender", "Bot"));
+        assertNull(WhisperParser.parseSystemWhisper("Alice whispers to you:    ", "Bot"));
+        assertNull(WhisperParser.parseSystemWhisper("Alice whispers to you: " + "a".repeat(WhisperParser.MAX_INPUT_LENGTH + 1), "Bot"));
     }
 }

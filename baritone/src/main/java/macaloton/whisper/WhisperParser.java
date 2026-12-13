@@ -26,6 +26,8 @@ import java.util.regex.Pattern;
  */
 public final class WhisperParser {
 
+    public static final int MAX_INPUT_LENGTH = 4096;
+
     private static final Pattern VANILLA_WHISPER = Pattern.compile("^([A-Za-z0-9_]{1,16}) whispers to you: (.+)$");
     private static final Pattern BRACKET_ARROW = Pattern.compile("^\\[([A-Za-z0-9_]{1,16}) -> ([^\\]]+)] (.+)$");
     private static final Pattern FROM_PREFIX = Pattern.compile("^From ([A-Za-z0-9_]{1,16}): (.+)$");
@@ -38,31 +40,49 @@ public final class WhisperParser {
     }
 
     public static IncomingWhisper parseSystemWhisper(String rawText, String localPlayerName) {
-        if (rawText == null || rawText.isBlank()) {
+        if (rawText == null || rawText.isBlank() || rawText.length() > MAX_INPUT_LENGTH) {
             return null;
         }
-        String clean = FORMATTING_CODES.matcher(rawText).replaceAll("").trim();
-
-        Matcher vanilla = VANILLA_WHISPER.matcher(clean);
-        if (vanilla.matches()) {
-            return new IncomingWhisper(vanilla.group(1), vanilla.group(2).trim());
-        }
-
-        Matcher bracket = BRACKET_ARROW.matcher(clean);
-        if (bracket.matches()) {
-            String target = bracket.group(2).trim();
-            if ("me".equalsIgnoreCase(target)
-                    || "you".equalsIgnoreCase(target)
-                    || (localPlayerName != null && !localPlayerName.isBlank() && localPlayerName.equalsIgnoreCase(target))) {
-                return new IncomingWhisper(bracket.group(1), bracket.group(3).trim());
+        try {
+            String clean = FORMATTING_CODES.matcher(rawText).replaceAll("").trim();
+            if (clean.isEmpty()) {
+                return null;
             }
-        }
 
-        Matcher from = FROM_PREFIX.matcher(clean);
-        if (from.matches()) {
-            return new IncomingWhisper(from.group(1), from.group(2).trim());
+            Matcher vanilla = VANILLA_WHISPER.matcher(clean);
+            if (vanilla.matches()) {
+                return createWhisper(vanilla.group(1), vanilla.group(2));
+            }
+
+            Matcher bracket = BRACKET_ARROW.matcher(clean);
+            if (bracket.matches()) {
+                String target = bracket.group(2).trim();
+                if ("me".equalsIgnoreCase(target)
+                        || "you".equalsIgnoreCase(target)
+                        || (localPlayerName != null && !localPlayerName.isBlank() && localPlayerName.equalsIgnoreCase(target))) {
+                    return createWhisper(bracket.group(1), bracket.group(3));
+                }
+            }
+
+            Matcher from = FROM_PREFIX.matcher(clean);
+            if (from.matches()) {
+                return createWhisper(from.group(1), from.group(2));
+            }
+        } catch (Throwable ignored) {
+            return null;
         }
 
         return null;
+    }
+
+    private static IncomingWhisper createWhisper(String sender, String body) {
+        if (sender == null || sender.isBlank() || body == null) {
+            return null;
+        }
+        String cleanBody = body.trim();
+        if (cleanBody.isEmpty()) {
+            return null;
+        }
+        return new IncomingWhisper(sender, cleanBody);
     }
 }

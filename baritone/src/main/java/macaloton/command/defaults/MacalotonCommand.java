@@ -31,6 +31,7 @@ import macaloton.config.MacalotonConfig;
 import macaloton.config.MacalotonConfigManager;
 import macaloton.llm.LlmRouter;
 import macaloton.llm.ProviderHealth;
+import macaloton.safety.HookCircuitBreaker;
 import macaloton.safety.SafetyMonitor;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.ClickEvent;
@@ -115,8 +116,12 @@ public class MacalotonCommand extends Command {
                 break;
             case "stop":
                 args.requireMax(0);
-                this.macaloton.getPathingBehavior().cancelEverything();
-                logDirect("Macaloton stopped active pathing.");
+                if (this.macaloton instanceof Macaloton impl) {
+                    impl.getMacalotonRuntime().triggerKillSwitch();
+                } else {
+                    this.macaloton.getPathingBehavior().cancelEverything();
+                }
+                logDirect("Macaloton stopped active processes and inputs.");
                 break;
             default:
                 throw new CommandInvalidTypeException(args.consumed(), "one of: " + String.join(", ", SUBCOMMANDS));
@@ -161,7 +166,8 @@ public class MacalotonCommand extends Command {
             MacalotonConfig cfg = cfgMgr.getConfig();
             LlmRouter router = runtime.getLlmRouter();
 
-            logDirect("  Whisper Router: " + (cfg.isWhisperRouterEnabled() ? "enabled" : "disabled")
+            logDirect("  Automation: " + (cfg.isAutomationEnabled() ? "enabled" : "disabled")
+                    + " | Whisper Router: " + (cfg.isWhisperRouterEnabled() ? "enabled" : "disabled")
                     + " | owners=" + cfg.getOwnerUsernames().size()
                     + " | gen=" + router.getCurrentGenerationId()
                     + " | failovers=" + router.getTotalFailovers()
@@ -200,6 +206,9 @@ public class MacalotonCommand extends Command {
                 cfg.getBlockedCommands().size(),
                 monitor.getBlockedCommandsCount(),
                 monitor.getFailsafeTriggersCount()));
+        HookCircuitBreaker breaker = HookCircuitBreaker.global();
+        logDirect("  Hook Guard: failures=" + breaker.getFailureCountsSnapshot()
+                + " | disabled=" + breaker.getDisabledComponents());
         List<SafetyMonitor.TriggerRecord> recent = monitor.getRecentTriggers();
         if (!recent.isEmpty()) {
             logDirect("  Recent Safety Triggers:");

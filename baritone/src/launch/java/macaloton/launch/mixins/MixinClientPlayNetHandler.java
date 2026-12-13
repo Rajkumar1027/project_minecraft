@@ -27,6 +27,7 @@ import macaloton.api.event.events.type.EventState;
 import macaloton.api.utils.Pair;
 import macaloton.cache.CachedChunk;
 import macaloton.command.defaults.MacalotonCommand;
+import macaloton.safety.HookCircuitBreaker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -88,7 +89,7 @@ public abstract class MixinClientPlayNetHandler extends ClientCommonPacketListen
             cancellable = true
     )
     private void sendChatMessage(String string, CallbackInfo ci) {
-        dispatchChatEvent(string, ci);
+        HookCircuitBreaker.global().runGuarded("MixinClientPlayNetHandler", () -> dispatchChatEvent(string, ci));
     }
 
     @Inject(
@@ -100,10 +101,14 @@ public abstract class MixinClientPlayNetHandler extends ClientCommonPacketListen
         if (!MacalotonCommand.isRootCommand(command)) {
             return;
         }
-        dispatchChatEvent(FORCE_COMMAND_PREFIX + command.trim(), ci);
+        HookCircuitBreaker.global().runGuarded("MixinClientPlayNetHandler",
+                () -> dispatchChatEvent(FORCE_COMMAND_PREFIX + command.trim(), ci));
     }
 
     private void dispatchChatEvent(String message, CallbackInfo ci) {
+        if (message == null || this.minecraft == null || this.minecraft.player == null || this.minecraft.level == null) {
+            return;
+        }
         ChatEvent event = new ChatEvent(message);
         IMacaloton macaloton = MacalotonAPI.getProvider().getMacalotonForPlayer(this.minecraft.player);
         if (macaloton == null) {
@@ -120,19 +125,24 @@ public abstract class MixinClientPlayNetHandler extends ClientCommonPacketListen
             at = @At("RETURN")
     )
     private void postHandleChunkData(ClientboundLevelChunkWithLightPacket packetIn, CallbackInfo ci) {
-        for (IMacaloton imacaloton : MacalotonAPI.getProvider().getAllMacalotons()) {
-            LocalPlayer player = imacaloton.getPlayerContext().player();
-            if (player != null && player.connection == (ClientPacketListener) (Object) this) {
-                imacaloton.getGameEventHandler().onChunkEvent(
-                        new ChunkEvent(
-                                EventState.POST,
-                                !packetIn.isSkippable() ? ChunkEvent.Type.POPULATE_FULL : ChunkEvent.Type.POPULATE_PARTIAL,
-                                packetIn.getX(),
-                                packetIn.getZ()
-                        )
-                );
-            }
+        if (packetIn == null) {
+            return;
         }
+        HookCircuitBreaker.global().runGuarded("MixinClientPlayNetHandler", () -> {
+            for (IMacaloton imacaloton : MacalotonAPI.getProvider().getAllMacalotons()) {
+                LocalPlayer player = imacaloton.getPlayerContext().player();
+                if (player != null && player.connection == (ClientPacketListener) (Object) this) {
+                    imacaloton.getGameEventHandler().onChunkEvent(
+                            new ChunkEvent(
+                                    EventState.POST,
+                                    !packetIn.isSkippable() ? ChunkEvent.Type.POPULATE_FULL : ChunkEvent.Type.POPULATE_PARTIAL,
+                                    packetIn.getX(),
+                                    packetIn.getZ()
+                            )
+                    );
+                }
+            }
+        });
     }
 
     @Inject(
@@ -140,14 +150,19 @@ public abstract class MixinClientPlayNetHandler extends ClientCommonPacketListen
             at = @At("HEAD")
     )
     private void preChunkUnload(ClientboundForgetLevelChunkPacket packet, CallbackInfo ci) {
-        for (IMacaloton imacaloton : MacalotonAPI.getProvider().getAllMacalotons()) {
-            LocalPlayer player = imacaloton.getPlayerContext().player();
-            if (player != null && player.connection == (ClientPacketListener) (Object) this) {
-                imacaloton.getGameEventHandler().onChunkEvent(
-                        new ChunkEvent(EventState.PRE, ChunkEvent.Type.UNLOAD, packet.pos().x(), packet.pos().z())
-                );
-            }
+        if (packet == null) {
+            return;
         }
+        HookCircuitBreaker.global().runGuarded("MixinClientPlayNetHandler", () -> {
+            for (IMacaloton imacaloton : MacalotonAPI.getProvider().getAllMacalotons()) {
+                LocalPlayer player = imacaloton.getPlayerContext().player();
+                if (player != null && player.connection == (ClientPacketListener) (Object) this) {
+                    imacaloton.getGameEventHandler().onChunkEvent(
+                            new ChunkEvent(EventState.PRE, ChunkEvent.Type.UNLOAD, packet.pos().x(), packet.pos().z())
+                    );
+                }
+            }
+        });
     }
 
     @Inject(
@@ -155,14 +170,19 @@ public abstract class MixinClientPlayNetHandler extends ClientCommonPacketListen
             at = @At("RETURN")
     )
     private void postChunkUnload(ClientboundForgetLevelChunkPacket packet, CallbackInfo ci) {
-        for (IMacaloton imacaloton : MacalotonAPI.getProvider().getAllMacalotons()) {
-            LocalPlayer player = imacaloton.getPlayerContext().player();
-            if (player != null && player.connection == (ClientPacketListener) (Object) this) {
-                imacaloton.getGameEventHandler().onChunkEvent(
-                        new ChunkEvent(EventState.POST, ChunkEvent.Type.UNLOAD, packet.pos().x(), packet.pos().z())
-                );
-            }
+        if (packet == null) {
+            return;
         }
+        HookCircuitBreaker.global().runGuarded("MixinClientPlayNetHandler", () -> {
+            for (IMacaloton imacaloton : MacalotonAPI.getProvider().getAllMacalotons()) {
+                LocalPlayer player = imacaloton.getPlayerContext().player();
+                if (player != null && player.connection == (ClientPacketListener) (Object) this) {
+                    imacaloton.getGameEventHandler().onChunkEvent(
+                            new ChunkEvent(EventState.POST, ChunkEvent.Type.UNLOAD, packet.pos().x(), packet.pos().z())
+                    );
+                }
+            }
+        });
     }
 
     @Inject(
@@ -170,25 +190,30 @@ public abstract class MixinClientPlayNetHandler extends ClientCommonPacketListen
             at = @At("RETURN")
     )
     private void postHandleBlockChange(ClientboundBlockUpdatePacket packetIn, CallbackInfo ci) {
-        if (!Macaloton.settings().repackOnAnyBlockChange.value) {
+        if (packetIn == null || this.minecraft == null || this.minecraft.level == null) {
             return;
         }
-        if (!CachedChunk.BLOCKS_TO_KEEP_TRACK_OF.contains(packetIn.getBlockState().getBlock())) {
-            return;
-        }
-        for (IMacaloton imacaloton : MacalotonAPI.getProvider().getAllMacalotons()) {
-            LocalPlayer player = imacaloton.getPlayerContext().player();
-            if (player != null && player.connection == (ClientPacketListener) (Object) this) {
-                imacaloton.getGameEventHandler().onChunkEvent(
-                        new ChunkEvent(
-                                EventState.POST,
-                                ChunkEvent.Type.POPULATE_FULL,
-                                packetIn.getPos().getX() >> 4,
-                                packetIn.getPos().getZ() >> 4
-                        )
-                );
+        HookCircuitBreaker.global().runGuarded("MixinClientPlayNetHandler", () -> {
+            if (!Macaloton.settings().repackOnAnyBlockChange.value) {
+                return;
             }
-        }
+            if (!CachedChunk.BLOCKS_TO_KEEP_TRACK_OF.contains(packetIn.getBlockState().getBlock())) {
+                return;
+            }
+            for (IMacaloton imacaloton : MacalotonAPI.getProvider().getAllMacalotons()) {
+                LocalPlayer player = imacaloton.getPlayerContext().player();
+                if (player != null && player.connection == (ClientPacketListener) (Object) this) {
+                    imacaloton.getGameEventHandler().onChunkEvent(
+                            new ChunkEvent(
+                                    EventState.POST,
+                                    ChunkEvent.Type.POPULATE_FULL,
+                                    packetIn.getPos().getX() >> 4,
+                                    packetIn.getPos().getZ() >> 4
+                            )
+                    );
+                }
+            }
+        });
     }
 
     @Inject(
@@ -196,22 +221,27 @@ public abstract class MixinClientPlayNetHandler extends ClientCommonPacketListen
             at = @At("RETURN")
     )
     private void postHandleMultiBlockChange(ClientboundSectionBlocksUpdatePacket packetIn, CallbackInfo ci) {
-        IMacaloton macaloton = MacalotonAPI.getProvider().getMacalotonForConnection((ClientPacketListener) (Object) this);
-        if (macaloton == null) {
+        if (packetIn == null || this.minecraft == null || this.minecraft.level == null) {
             return;
         }
+        HookCircuitBreaker.global().runGuarded("MixinClientPlayNetHandler", () -> {
+            IMacaloton macaloton = MacalotonAPI.getProvider().getMacalotonForConnection((ClientPacketListener) (Object) this);
+            if (macaloton == null) {
+                return;
+            }
 
-        List<Pair<BlockPos, BlockState>> changes = new ArrayList<>();
-        packetIn.runUpdates((mutPos, state) -> {
-            changes.add(new Pair<>(mutPos.immutable(), state));
+            List<Pair<BlockPos, BlockState>> changes = new ArrayList<>();
+            packetIn.runUpdates((mutPos, state) -> {
+                changes.add(new Pair<>(mutPos.immutable(), state));
+            });
+            if (changes.isEmpty()) {
+                return;
+            }
+            macaloton.getGameEventHandler().onBlockChange(new BlockChangeEvent(
+                    ChunkPos.containing(changes.get(0).first()),
+                    changes
+            ));
         });
-        if (changes.isEmpty()) {
-            return;
-        }
-        macaloton.getGameEventHandler().onBlockChange(new BlockChangeEvent(
-                ChunkPos.containing(changes.get(0).first()),
-                changes
-        ));
     }
 
     @Inject(
@@ -222,12 +252,14 @@ public abstract class MixinClientPlayNetHandler extends ClientCommonPacketListen
             )
     )
     private void onPlayerDeath(ClientboundPlayerCombatKillPacket packetIn, CallbackInfo ci) {
-        for (IMacaloton imacaloton : MacalotonAPI.getProvider().getAllMacalotons()) {
-            LocalPlayer player = imacaloton.getPlayerContext().player();
-            if (player != null && player.connection == (ClientPacketListener) (Object) this) {
-                imacaloton.getGameEventHandler().onPlayerDeath();
+        HookCircuitBreaker.global().runGuarded("MixinClientPlayNetHandler", () -> {
+            for (IMacaloton imacaloton : MacalotonAPI.getProvider().getAllMacalotons()) {
+                LocalPlayer player = imacaloton.getPlayerContext().player();
+                if (player != null && player.connection == (ClientPacketListener) (Object) this) {
+                    imacaloton.getGameEventHandler().onPlayerDeath();
+                }
             }
-        }
+        });
     }
 
     /*

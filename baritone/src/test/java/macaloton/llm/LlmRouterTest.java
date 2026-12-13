@@ -30,7 +30,9 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
@@ -111,14 +113,20 @@ public class LlmRouterTest {
 
             CompletableFuture<LlmRouter.HttpResult> firstInFlight = new CompletableFuture<>();
             CompletableFuture<LlmRouter.HttpResult> secondInFlight = new CompletableFuture<>();
+            CountDownLatch firstDispatched = new CountDownLatch(1);
             int[] callCount = {0};
 
             LlmRouter router = new LlmRouter(mgr, (url, key, body, timeout) -> {
                 callCount[0]++;
-                return callCount[0] == 1 ? firstInFlight : secondInFlight;
+                if (callCount[0] == 1) {
+                    firstDispatched.countDown();
+                    return firstInFlight;
+                }
+                return secondInFlight;
             });
 
             CompletableFuture<LlmRouter.RouteOutcome> firstFuture = router.routeAsync("first command");
+            assertTrue(firstDispatched.await(5, TimeUnit.SECONDS));
             CompletableFuture<LlmRouter.RouteOutcome> secondFuture = router.routeAsync("second command");
 
             // Complete the first request AFTER the second request already bumped generationId
@@ -181,6 +189,46 @@ public class LlmRouterTest {
             assertEquals(LlmRouter.OutcomeStatus.FAILED, outcome.status());
             assertTrue(outcome.error().contains("HTTP 400"));
             assertEquals(2, router.getTotalFailovers());
+
+            // Non-object choices / null content fail gracefully without throwing
+            assertThrows(IllegalArgumentException.class, () -> LlmCommandPlan.extractAssistantContent("{\"choices\":[123]}"));
+            assertThrows(IllegalArgumentException.class, () -> LlmCommandPlan.extractAssistantContent("{\"choices\":[{\"message\":{\"content\":{}}}]}"));
+        } finally {
+            Files.deleteIfExists(tempDir.resolve("config.json"));
+            Files.deleteIfExists(tempDir.resolve("secrets.json"));
+            Files.deleteIfExists(tempDir);
+        }
+    }
+
+    @Test
+    public void executesRouterOffCallerThreadAndHandlesMalformedUrlCleanly() throws Exception {
+        Path tempDir = Files.createTempDirectory("macaloton-router-thread");
+        try {
+            MacalotonConfigManager mgr = new MacalotonConfigManager(tempDir, Map.of("K1", "secret1")::get);
+            MacalotonConfig cfg = new MacalotonConfig();
+            cfg.setProviders(List.of(new ProviderConfig("p1", "https://p1.test/v1", "m1", "K1", 1000)));
+            mgr.saveConfig(cfg);
+            mgr.loadOrCreate();
+
+            Thread callerThread = Thread.currentThread();
+            AtomicReference<Thread> transportThread = new AtomicReference<>();
+
+            LlmRouter router = new LlmRouter(mgr, (url, key, body, timeout) -> {
+                transportThread.set(Thread.currentThread());
+                return CompletableFuture.completedFuture(new LlmRouter.HttpResult(
+                        200,
+                        wrapChatCompletion("{\"commands\":[\"status\"],\"reply\":\"ok\"}")
+                ));
+            });
+
+            LlmRouter.RouteOutcome outcome = router.routeAsync("status").get(5, TimeUnit.SECONDS);
+            assertEquals(LlmRouter.OutcomeStatus.SUCCESS, outcome.status());
+            assertTrue("Transport/router must execute off caller thread", transportThread.get() != callerThread);
+
+            // HttpClientTransport rejects invalid URI cleanly via failed CompletableFuture rather than sync throw
+            LlmRouter.HttpClientTransport realTransport = new LlmRouter.HttpClientTransport();
+            CompletableFuture<LlmRouter.HttpResult> badUriFuture = realTransport.send("ht tp://invalid url", "k", "{}", 1000);
+            assertTrue(badUriFuture.isCompletedExceptionally());
         } finally {
             Files.deleteIfExists(tempDir.resolve("config.json"));
             Files.deleteIfExists(tempDir.resolve("secrets.json"));

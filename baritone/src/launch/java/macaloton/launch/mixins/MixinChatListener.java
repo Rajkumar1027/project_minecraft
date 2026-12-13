@@ -20,6 +20,7 @@ package macaloton.launch.mixins;
 import macaloton.Macaloton;
 import macaloton.api.MacalotonAPI;
 import macaloton.api.IMacaloton;
+import macaloton.safety.HookCircuitBreaker;
 import macaloton.whisper.WhisperParser;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.client.Minecraft;
@@ -51,12 +52,17 @@ public abstract class MixinChatListener {
             at = @At("HEAD")
     )
     private void onPlayerChatMessage(PlayerChatMessage message, GameProfile sender, ChatType.Bound bound, CallbackInfo ci) {
-        if (bound == null || !bound.chatType().is(ChatType.MSG_COMMAND_INCOMING)) {
-            return;
-        }
-        String senderName = sender != null ? sender.name() : bound.name().getString();
-        String body = message.decoratedContent().getString();
-        macaloton$forwardWhisper(senderName, body);
+        HookCircuitBreaker.global().runGuarded("MixinChatListener", () -> {
+            if (!macaloton$isReadyForChat() || bound == null || message == null || !bound.chatType().is(ChatType.MSG_COMMAND_INCOMING)) {
+                return;
+            }
+            String senderName = sender != null && sender.name() != null
+                    ? sender.name()
+                    : (bound.name() != null ? bound.name().getString() : null);
+            Component decorated = message.decoratedContent();
+            String body = decorated != null ? decorated.getString() : null;
+            macaloton$forwardWhisper(senderName, body);
+        });
     }
 
     @Inject(
@@ -64,10 +70,13 @@ public abstract class MixinChatListener {
             at = @At("HEAD")
     )
     private void onDisguisedChatMessage(Component message, ChatType.Bound bound, CallbackInfo ci) {
-        if (bound == null || !bound.chatType().is(ChatType.MSG_COMMAND_INCOMING)) {
-            return;
-        }
-        macaloton$forwardWhisper(bound.name().getString(), message.getString());
+        HookCircuitBreaker.global().runGuarded("MixinChatListener", () -> {
+            if (!macaloton$isReadyForChat() || bound == null || message == null || !bound.chatType().is(ChatType.MSG_COMMAND_INCOMING)) {
+                return;
+            }
+            String senderName = bound.name() != null ? bound.name().getString() : null;
+            macaloton$forwardWhisper(senderName, message.getString());
+        });
     }
 
     @Inject(
@@ -75,23 +84,29 @@ public abstract class MixinChatListener {
             at = @At("HEAD")
     )
     private void onSystemMessage(Component message, boolean overlay, CallbackInfo ci) {
-        if (overlay || message == null) {
-            return;
-        }
-        String localName = this.minecraft != null && this.minecraft.getUser() != null
-                ? this.minecraft.getUser().getName()
-                : null;
-        WhisperParser.IncomingWhisper parsed = WhisperParser.parseSystemWhisper(message.getString(), localName);
-        if (parsed != null) {
-            macaloton$forwardWhisper(parsed.sender(), parsed.message());
-        }
+        HookCircuitBreaker.global().runGuarded("MixinChatListener", () -> {
+            if (overlay || message == null || !macaloton$isReadyForChat()) {
+                return;
+            }
+            String localName = this.minecraft.getUser() != null ? this.minecraft.getUser().getName() : null;
+            WhisperParser.IncomingWhisper parsed = WhisperParser.parseSystemWhisper(message.getString(), localName);
+            if (parsed != null) {
+                macaloton$forwardWhisper(parsed.sender(), parsed.message());
+            }
+        });
+    }
+
+    @Unique
+    private boolean macaloton$isReadyForChat() {
+        return this.minecraft != null && this.minecraft.player != null && this.minecraft.level != null;
     }
 
     @Unique
     private void macaloton$forwardWhisper(String sender, String body) {
-        IMacaloton imacaloton = this.minecraft != null && this.minecraft.player != null
-                ? MacalotonAPI.getProvider().getMacalotonForPlayer(this.minecraft.player)
-                : MacalotonAPI.getProvider().getPrimaryMacaloton();
+        if (!macaloton$isReadyForChat() || sender == null || sender.isBlank() || body == null || body.isBlank()) {
+            return;
+        }
+        IMacaloton imacaloton = MacalotonAPI.getProvider().getMacalotonForPlayer(this.minecraft.player);
         if (imacaloton instanceof Macaloton macaloton) {
             macaloton.getMacalotonRuntime().onIncomingWhisper(sender, body);
         }

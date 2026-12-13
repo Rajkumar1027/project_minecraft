@@ -37,6 +37,9 @@ public class MacalotonConfig {
                     + "Commands must omit any leading # or / prefix (e.g. \"goto 100 64 -50\", \"mine diamond_ore 8\", \"stop\"). "
                     + "Keep reply concise (under 140 characters).";
 
+    @SerializedName("automationEnabled")
+    private boolean automationEnabled = false;
+
     @SerializedName("whisperRouterEnabled")
     private boolean whisperRouterEnabled = true;
 
@@ -100,6 +103,14 @@ public class MacalotonConfig {
                 new ProviderConfig("groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "GROQ_API_KEY", 15000)
         ));
         return config;
+    }
+
+    public boolean isAutomationEnabled() {
+        return automationEnabled;
+    }
+
+    public void setAutomationEnabled(boolean automationEnabled) {
+        this.automationEnabled = automationEnabled;
     }
 
     public boolean isWhisperRouterEnabled() {
