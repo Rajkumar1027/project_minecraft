@@ -1,6 +1,7 @@
 -keepattributes Signature
 -keepattributes *Annotation*
 -keepattributes InnerClasses
+-keepattributes SourceFile,LineNumberTable
 
 -optimizationpasses 5
 -verbose
@@ -25,12 +26,19 @@
 # please do not change the comment below
 -keep class macaloton.api.** { *; } # this is the keep api
 
-# service provider needs these class names
--keep class macaloton.MacalotonProvider
--keep class macaloton.api.IMacalotonProvider
+# service provider needs these class names and public no-arg constructor
+-keep class macaloton.MacalotonProvider {
+    public <init>();
+}
+-keep class macaloton.api.IMacalotonProvider { *; }
 
 -keep class macaloton.api.utils.MyChunkPos { *; } # even in standalone we need to keep this for gson reflect
--keepname class macaloton.api.utils.BlockOptionalMeta # this name is exposed to the user, so we need to keep it in all builds
+-keep class macaloton.api.utils.BlockOptionalMeta { # user-facing block lookup + reflection on ServerPacksSource/Unsafe
+    <methods>;
+}
+-keep class macaloton.api.utils.BlockOptionalMeta$* {
+    <methods>;
+}
 
 # Keep any class or member annotated with @KeepName so we dont have to put everything in the script
 -keep,allowobfuscation @interface macaloton.KeepName
@@ -39,21 +47,30 @@
     @macaloton.KeepName *;
 }
 
-# setting names are reflected from field names, so keep field names
+# setting names are reflected from field names, so keep field names and Settings constructor
 -keepclassmembers class macaloton.api.Settings {
+    public <init>();
     public <fields>;
 }
 
-# need to keep mixin names
+# need to keep mixin names, connector, and accessor interfaces used via reflection
 -keep class macaloton.launch.** { *; }
+-keep class macaloton.utils.accessor.** { *; }
 
-# Macaloton config and LLM DTOs use Gson reflection
+# Keep Macaloton config and LLM DTOs for Gson reflection
 -keep class macaloton.config.** { *; }
 -keep class macaloton.llm.dto.** { *; }
 
-#try to keep usage of schematica in separate classes
--keep class macaloton.utils.schematic.schematica.**
--keep class macaloton.utils.schematic.litematica.**
+# Keep readable class/method names for runtime, router, whisper, diagnostic, and safety stack traces
+-keepnames class macaloton.MacalotonRuntime { <methods>; }
+-keepnames class macaloton.llm.** { <methods>; }
+-keepnames class macaloton.safety.** { <methods>; }
+-keepnames class macaloton.diagnostics.** { <methods>; }
+-keepnames class macaloton.whisper.** { <methods>; }
+
+# Keep optional-mod schematic bridge classes and methods
+-keep class macaloton.utils.schematic.schematica.** { *; }
+-keep class macaloton.utils.schematic.litematica.** { *; }
 #proguard doesnt like it when it cant find our fake schematica classes
 -dontwarn macaloton.utils.schematic.schematica.**
 -dontwarn macaloton.utils.schematic.litematica.**

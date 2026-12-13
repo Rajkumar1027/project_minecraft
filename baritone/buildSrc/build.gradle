@@ -46,4 +46,10 @@ dependencies {
 
     implementation group: 'xyz.wagyourtail.unimined', name: 'xyz.wagyourtail.unimined.gradle.plugin', version: '1.4.2-SNAPSHOT'
     implementation group: 'xyz.wagyourtail.unimined.mapping', name: 'unimined-mapping-library-jvm', version: '1.2.2'
+
+    testImplementation 'junit:junit:4.13.2'
+}
+
+tasks.named('jar').configure {
+    dependsOn tasks.named('test')
 }

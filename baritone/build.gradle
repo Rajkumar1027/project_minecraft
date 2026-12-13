@@ -37,6 +37,20 @@ allprojects {
         version = vers.substring(1)
         println "Detected version " + version
     }
+
+    def gitShortSha = "nogit"
+    try {
+        def proc = ['git', 'rev-parse', '--short', 'HEAD'].execute(null, rootDir)
+        proc.waitFor()
+        if (proc.exitValue() == 0) {
+            def out = proc.text.trim()
+            if (!out.isEmpty()) {
+                gitShortSha = out
+            }
+        }
+    } catch (Exception ignored) {}
+    ext.macalotonBuildId = "${version}+${gitShortSha}"
+
     group = rootProject.maven_group
 
     java {

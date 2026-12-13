@@ -21,13 +21,14 @@ import org.gradle.api.tasks.TaskAction;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.OpenOption;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
-import java.util.Arrays;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
-import java.util.stream.Collectors;
 
 import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 
@@ -61,16 +62,25 @@ public class CreateDistTask extends MacalotonGradleTask {
         Files.copy(this.artifactStandalonePath, standalone, REPLACE_EXISTING);
         Files.copy(this.artifactUnoptimizedPath, unoptimized, REPLACE_EXISTING);
 
-        // Calculate all checksums and format them like "shasum"
-        List<String> shasum = Files.list(getRootRelativeFile("dist/"))
-                .filter(e -> e.getFileName().toString().endsWith(".jar"))
-                .map(path -> sha1(path) + "  " + path.getFileName().toString())
-                .collect(Collectors.toList());
+        // Calculate all checksums with ISO-8601 UTC timestamps
+        String generatedAt = DateTimeFormatter.ISO_INSTANT.withZone(ZoneOffset.UTC).format(Instant.now());
+        List<Path> distJars = Files.list(getRootRelativeFile("dist/"))
+                .filter(e -> Files.isRegularFile(e) && e.getFileName().toString().endsWith(".jar"))
+                .sorted(Comparator.comparing(CreateDistTask::getFileName))
+                .toList();
 
-        shasum.forEach(System.out::println);
+        List<String> lines = new ArrayList<>();
+        lines.add("# generated=" + generatedAt);
+        for (Path jarPath : distJars) {
+            String mtime = DateTimeFormatter.ISO_INSTANT.withZone(ZoneOffset.UTC)
+                    .format(Instant.ofEpochMilli(Files.getLastModifiedTime(jarPath).toMillis()));
+            String entry = sha1(jarPath) + "  " + getFileName(jarPath) + "  # " + mtime;
+            System.out.println(entry);
+            lines.add(entry);
+        }
 
-        // Write the checksums to a file
-        Files.write(getRootRelativeFile("dist/checksums.txt"), shasum);
+        // Write the checksums and timestamps to dist/checksums.txt
+        Files.write(getRootRelativeFile("dist/checksums.txt"), lines, StandardCharsets.UTF_8);
     }
 
     private static String getFileName(Path p) {
