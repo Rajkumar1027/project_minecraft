@@ -63,11 +63,21 @@ public final class PackagingVerifier {
             "macaloton/MacalotonProvider.class",
             "macaloton/api/IMacalotonProvider.class",
             "macaloton/launch/MacalotonMixinConnector.class",
+            "macaloton/launch/MacalotonFabricClientInitializer.class",
+            "macaloton/launch/MacalotonFabricClientHooks.class",
             "macaloton/MacalotonRuntime.class",
             "macaloton/config/MacalotonConfig.class",
+            "macaloton/config/MacalotonConfig$RlMode.class",
+            "macaloton/config/MacalotonConfig$ShopConfig.class",
+            "macaloton/config/MacalotonConfig$OrdersConfig.class",
             "macaloton/config/MacalotonConfigManager.class",
             "macaloton/config/MacalotonConfigManager$LoadState.class",
+            "macaloton/config/MacalotonConfigValidator.class",
             "macaloton/config/ProviderConfig.class",
+            "macaloton/gui/MacalotonBotState.class",
+            "macaloton/gui/MacalotonKeybinds.class",
+            "macaloton/gui/MacalotonHudOverlay.class",
+            "macaloton/gui/MacalotonScreen.class",
             "macaloton/llm/dto/ChatCompletionRequest.class",
             "macaloton/llm/dto/ChatCompletionRequest$Message.class",
             "macaloton/llm/LlmRouter.class",
@@ -92,12 +102,15 @@ public final class PackagingVerifier {
 
     public static final List<String> PUBLIC_NOARG_CTOR_CLASSES = List.of(
             "macaloton/MacalotonProvider.class",
-            "macaloton/launch/MacalotonMixinConnector.class"
+            "macaloton/launch/MacalotonMixinConnector.class",
+            "macaloton/launch/MacalotonFabricClientInitializer.class"
     );
 
     public static final List<String> TRACE_ATTRIBUTE_CLASSES = List.of(
             "macaloton/MacalotonProvider.class",
             "macaloton/MacalotonRuntime.class",
+            "macaloton/gui/MacalotonScreen.class",
+            "macaloton/gui/MacalotonHudOverlay.class",
             "macaloton/llm/LlmRouter.class",
             "macaloton/safety/HookCircuitBreaker.class",
             "macaloton/safety/SurvivalFailsafe.class",

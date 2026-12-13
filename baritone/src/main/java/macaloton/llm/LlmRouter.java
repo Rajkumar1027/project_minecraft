@@ -23,6 +23,9 @@ import macaloton.config.ProviderConfig;
 import macaloton.llm.dto.ChatCompletionRequest;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -96,6 +99,7 @@ public class LlmRouter {
     private final AtomicLong generationCounter = new AtomicLong(0);
     private final AtomicLong totalFailovers = new AtomicLong(0);
     private final AtomicLong supersededCount = new AtomicLong(0);
+    private final AtomicLong totalTokensUsed = new AtomicLong(0);
     private final Map<String, ProviderHealth> healthMap = Collections.synchronizedMap(new LinkedHashMap<>());
     private volatile String activeProviderName;
 
@@ -139,6 +143,10 @@ public class LlmRouter {
 
     public long getSupersededCount() {
         return this.supersededCount.get();
+    }
+
+    public long getTotalTokensUsed() {
+        return this.totalTokensUsed.get();
     }
 
     public String getActiveProviderName() {
@@ -265,6 +273,10 @@ public class LlmRouter {
                         try {
                             String assistantContent = LlmCommandPlan.extractAssistantContent(result.body());
                             LlmCommandPlan plan = LlmCommandPlan.parseStrict(assistantContent);
+                            long tokens = extractTotalTokens(result.body());
+                            if (tokens > 0) {
+                                this.totalTokensUsed.addAndGet(tokens);
+                            }
                             health.recordSuccess(status, latencyMs);
                             this.activeProviderName = provider.getName();
                             return CompletableFuture.completedFuture(RouteOutcome.success(gen, provider.getName(), plan));
@@ -312,6 +324,35 @@ public class LlmRouter {
         String key = provider.getName() + "|" + provider.getModel();
         synchronized (this.healthMap) {
             return this.healthMap.computeIfAbsent(key, k -> new ProviderHealth(provider.getName(), provider.getModel()));
+        }
+    }
+
+    private static long extractTotalTokens(String responseBody) {
+        if (responseBody == null || responseBody.isBlank()) {
+            return 0L;
+        }
+        try {
+            JsonElement root = JsonParser.parseString(responseBody);
+            if (!root.isJsonObject()) {
+                return 0L;
+            }
+            JsonObject obj = root.getAsJsonObject();
+            if (!obj.has("usage") || !obj.get("usage").isJsonObject()) {
+                return 0L;
+            }
+            JsonObject usage = obj.getAsJsonObject("usage");
+            if (usage.has("total_tokens") && usage.get("total_tokens").isJsonPrimitive() && usage.get("total_tokens").getAsJsonPrimitive().isNumber()) {
+                return Math.max(0L, usage.get("total_tokens").getAsLong());
+            }
+            long prompt = usage.has("prompt_tokens") && usage.get("prompt_tokens").isJsonPrimitive() && usage.get("prompt_tokens").getAsJsonPrimitive().isNumber()
+                    ? Math.max(0L, usage.get("prompt_tokens").getAsLong())
+                    : 0L;
+            long completion = usage.has("completion_tokens") && usage.get("completion_tokens").isJsonPrimitive() && usage.get("completion_tokens").getAsJsonPrimitive().isNumber()
+                    ? Math.max(0L, usage.get("completion_tokens").getAsLong())
+                    : 0L;
+            return prompt + completion;
+        } catch (Throwable ignored) {
+            return 0L;
         }
     }
 

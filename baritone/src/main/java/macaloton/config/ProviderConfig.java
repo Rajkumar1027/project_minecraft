@@ -60,6 +60,10 @@ public class ProviderConfig {
         this.enabled = enabled;
     }
 
+    public ProviderConfig copy() {
+        return new ProviderConfig(this.name, this.baseUrl, this.model, this.secretKey, this.timeoutMs, this.enabled);
+    }
+
     public String getName() {
         return name == null || name.isBlank() ? "unnamed-provider" : name.trim();
     }

@@ -57,8 +57,9 @@
 -keep class macaloton.launch.** { *; }
 -keep class macaloton.utils.accessor.** { *; }
 
-# Keep Macaloton config and LLM DTOs for Gson reflection
+# Keep Macaloton config, GUI, and LLM DTOs
 -keep class macaloton.config.** { *; }
+-keep class macaloton.gui.** { *; }
 -keep class macaloton.llm.dto.** { *; }
 
 # Keep readable class/method names for runtime, router, whisper, diagnostic, and safety stack traces

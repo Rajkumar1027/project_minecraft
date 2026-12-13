@@ -94,6 +94,8 @@ allprojects {
     dependencies {
         compileOnly "org.spongepowered:mixin:${project.mixin_version}"
         compileOnly "org.ow2.asm:asm:${project.asm_version}"
+        compileOnly "net.fabricmc:fabric-loader:${project.fabric_version}"
+        compileOnly "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 
         implementation 'com.google.code.findbugs:jsr305:3.0.2'
     }
@@ -154,6 +156,7 @@ sourceSets {
 
 dependencies {
     testImplementation 'junit:junit:4.13.2'
+    testImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 }
 
 jar {

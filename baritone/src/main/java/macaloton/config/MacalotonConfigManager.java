@@ -29,6 +29,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -38,10 +39,12 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -211,15 +214,39 @@ public class MacalotonConfigManager {
         requireOptionalBoolean(obj, "automationEnabled");
         requireOptionalBoolean(obj, "whisperRouterEnabled");
         requireOptionalBoolean(obj, "safetyEnabled");
+        requireOptionalBoolean(obj, "hudEnabled");
         requireOptionalBoolean(obj, "emergencyDisconnectOnVoidOrLava");
         requireOptionalNumber(obj, "temperature");
         requireOptionalNumber(obj, "maxTokens");
+        requireOptionalNumber(obj, "tokenBudget");
         requireOptionalNumber(obj, "minHealthThreshold");
         requireOptionalNumber(obj, "minFoodThreshold");
         requireOptionalString(obj, "systemPrompt");
+        requireOptionalString(obj, "rlMode");
         requireOptionalStringArray(obj, "ownerUsernames");
+        requireOptionalStringArray(obj, "owners");
         requireOptionalStringArray(obj, "allowedCommandPrefixes");
         requireOptionalStringArray(obj, "blockedCommands");
+
+        if (obj.has("shop") && !obj.get("shop").isJsonNull()) {
+            JsonElement shopElem = obj.get("shop");
+            if (!shopElem.isJsonObject()) {
+                throw new IllegalArgumentException("'shop' must be an object");
+            }
+            requireOptionalBoolean(shopElem.getAsJsonObject(), "enabled");
+        }
+
+        if (obj.has("orders") && !obj.get("orders").isJsonNull()) {
+            JsonElement ordersElem = obj.get("orders");
+            if (!ordersElem.isJsonObject()) {
+                throw new IllegalArgumentException("'orders' must be an object");
+            }
+            JsonObject oObj = ordersElem.getAsJsonObject();
+            requireOptionalBoolean(oObj, "enabled");
+            requireOptionalNumber(oObj, "fullnessThreshold");
+            requireOptionalStringArray(oObj, "targetPlayers");
+            requireOptionalStringArray(oObj, "items");
+        }
 
         if (obj.has("providers") && !obj.get("providers").isJsonNull()) {
             JsonElement providersElem = obj.get("providers");
@@ -257,7 +284,18 @@ public class MacalotonConfigManager {
         }
 
         if (!rawObj.has("ownerUsernames") || rawObj.get("ownerUsernames").isJsonNull()) {
-            cfg.setOwnerUsernames(Collections.emptyList());
+            if (rawObj.has("owners") && rawObj.get("owners").isJsonArray()) {
+                List<String> aliased = new ArrayList<>();
+                for (JsonElement el : rawObj.getAsJsonArray("owners")) {
+                    if (el != null && el.isJsonPrimitive() && ((JsonPrimitive) el).isString()) {
+                        aliased.add(el.getAsString());
+                    }
+                }
+                cfg.setOwnerUsernames(sanitizeNonBlankStrings(aliased));
+                migrated = true;
+            } else {
+                cfg.setOwnerUsernames(Collections.emptyList());
+            }
         } else {
             cfg.setOwnerUsernames(sanitizeNonBlankStrings(cfg.getOwnerUsernames()));
         }
@@ -317,6 +355,56 @@ public class MacalotonConfigManager {
         if (Double.isNaN(minHp) || Double.isInfinite(minHp) || minHp < 0.0) {
             cfg.setMinHealthThreshold(6.0);
             migrated = true;
+        }
+        if (cfg.getTokenBudget() <= 0) {
+            cfg.setTokenBudget(100_000);
+            migrated = true;
+        }
+        if (!rawObj.has("hudEnabled")) {
+            cfg.setHudEnabled(true);
+            migrated = true;
+        }
+        if (cfg.getRlMode() == null) {
+            cfg.setRlMode(MacalotonConfig.RlMode.OFF);
+            migrated = true;
+        }
+        if (!rawObj.has("shop") || rawObj.get("shop").isJsonNull()) {
+            cfg.setShop(new MacalotonConfig.ShopConfig());
+            migrated = true;
+        }
+        if (!rawObj.has("orders") || rawObj.get("orders").isJsonNull()) {
+            cfg.setOrders(new MacalotonConfig.OrdersConfig());
+            migrated = true;
+        } else {
+            MacalotonConfig.OrdersConfig orders = cfg.getOrders();
+            double fullness = orders.getFullnessThreshold();
+            if (Double.isNaN(fullness) || Double.isInfinite(fullness)
+                    || fullness < MacalotonConfigValidator.MIN_FULLNESS_THRESHOLD
+                    || fullness > MacalotonConfigValidator.MAX_FULLNESS_THRESHOLD) {
+                orders.setFullnessThreshold(MacalotonConfig.OrdersConfig.DEFAULT_FULLNESS_THRESHOLD);
+                migrated = true;
+            }
+            List<String> validTargets = new ArrayList<>();
+            for (String target : sanitizeNonBlankStrings(orders.getTargetPlayers())) {
+                if (cfg.isOwner(target) && MacalotonConfigValidator.isValidMinecraftUsername(target)) {
+                    validTargets.add(target);
+                } else {
+                    String warn = "Macaloton config removed non-owner orders target '" + target + "'";
+                    warnings.add(warn);
+                    this.warningSink.accept(warn);
+                    migrated = true;
+                }
+            }
+            orders.setTargetPlayers(validTargets);
+            List<String> validItems = new ArrayList<>();
+            for (String item : sanitizeNonBlankStrings(orders.getItems())) {
+                if (MacalotonConfigValidator.isValidItemId(item)) {
+                    validItems.add(item.toLowerCase(Locale.ROOT));
+                } else {
+                    migrated = true;
+                }
+            }
+            orders.setItems(validItems);
         }
 
         return migrated;
@@ -473,9 +561,73 @@ public class MacalotonConfigManager {
         return null;
     }
 
-    public void saveConfig(MacalotonConfig updated) throws IOException {
+    public synchronized List<String> getEditableSecretKeys() {
+        Set<String> keys = new LinkedHashSet<>();
+        if (this.config != null) {
+            for (ProviderConfig p : this.config.getProviders()) {
+                if (p != null && !p.getSecretKey().isBlank()) {
+                    keys.add(p.getSecretKey());
+                }
+            }
+        }
+        if (this.secrets != null) {
+            for (String k : this.secrets.keySet()) {
+                if (k != null && !k.isBlank()) {
+                    keys.add(k.trim());
+                }
+            }
+        }
+        return new ArrayList<>(keys);
+    }
+
+    public boolean hasStoredFileSecret(String secretKey) {
+        if (secretKey == null || secretKey.isBlank()) {
+            return false;
+        }
+        String val = this.secrets.get(secretKey.trim());
+        return val != null && !val.isBlank();
+    }
+
+    public synchronized void saveConfig(MacalotonConfig updated) throws IOException {
+        MacalotonConfigValidator.ValidationResult result = MacalotonConfigValidator.validateForSave(updated);
+        if (!result.valid()) {
+            throw new IllegalArgumentException(result.errorMessage());
+        }
         Files.createDirectories(this.configDir);
-        Files.writeString(this.configFile, GSON.toJson(updated) + "\n", StandardCharsets.UTF_8);
-        this.config = updated;
+        writeAtomic(this.configFile, GSON.toJson(result.normalized()) + "\n");
+        this.config = result.normalized();
+        this.configLoadState = LoadState.LOADED;
+        this.lastLoadError = null;
+    }
+
+    public synchronized void saveSecrets(Map<String, String> updatedKeys) throws IOException {
+        if (updatedKeys == null) {
+            throw new IllegalArgumentException("Secrets update map cannot be null");
+        }
+        Files.createDirectories(this.configDir);
+        Map<String, String> merged = new LinkedHashMap<>(this.secrets);
+        for (Map.Entry<String, String> entry : updatedKeys.entrySet()) {
+            if (entry.getKey() == null || entry.getKey().isBlank()) {
+                continue;
+            }
+            String key = entry.getKey().trim();
+            String value = entry.getValue() == null ? "" : entry.getValue().trim();
+            merged.put(key, value);
+        }
+        writeAtomic(this.secretsFile, GSON.toJson(merged) + "\n");
+        this.secrets = Collections.unmodifiableMap(merged);
+        this.lastSecretsError = null;
+    }
+
+    private static void writeAtomic(Path target, String content) throws IOException {
+        Path tmp = target.resolveSibling(target.getFileName().toString() + ".tmp");
+        Files.writeString(tmp, content, StandardCharsets.UTF_8);
+        try {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
     }
 }

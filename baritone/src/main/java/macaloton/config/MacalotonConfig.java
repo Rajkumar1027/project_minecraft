@@ -29,7 +29,112 @@ import java.util.List;
  */
 public class MacalotonConfig {
 
-    public static final int CURRENT_CONFIG_VERSION = 2;
+    public static final int CURRENT_CONFIG_VERSION = 3;
+
+    public enum RlMode {
+        OFF("Off"),
+        TRAINING("Training"),
+        TESTING("Testing");
+
+        private final String displayName;
+
+        RlMode(String displayName) {
+            this.displayName = displayName;
+        }
+
+        public String getDisplayName() {
+            return displayName;
+        }
+
+        public RlMode next() {
+            RlMode[] vals = values();
+            return vals[(this.ordinal() + 1) % vals.length];
+        }
+    }
+
+    public static class ShopConfig {
+        @SerializedName("enabled")
+        private boolean enabled = false;
+
+        public ShopConfig() {
+        }
+
+        public ShopConfig(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public ShopConfig copy() {
+            return new ShopConfig(this.enabled);
+        }
+    }
+
+    public static class OrdersConfig {
+        public static final double DEFAULT_FULLNESS_THRESHOLD = 0.85;
+
+        @SerializedName("enabled")
+        private boolean enabled = false;
+
+        @SerializedName("targetPlayers")
+        private List<String> targetPlayers = new ArrayList<>();
+
+        @SerializedName("items")
+        private List<String> items = new ArrayList<>();
+
+        @SerializedName("fullnessThreshold")
+        private double fullnessThreshold = DEFAULT_FULLNESS_THRESHOLD;
+
+        public OrdersConfig() {
+        }
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public List<String> getTargetPlayers() {
+            return targetPlayers == null ? Collections.emptyList() : Collections.unmodifiableList(targetPlayers);
+        }
+
+        public void setTargetPlayers(List<String> targetPlayers) {
+            this.targetPlayers = targetPlayers == null ? new ArrayList<>() : new ArrayList<>(targetPlayers);
+        }
+
+        public List<String> getItems() {
+            return items == null ? Collections.emptyList() : Collections.unmodifiableList(items);
+        }
+
+        public void setItems(List<String> items) {
+            this.items = items == null ? new ArrayList<>() : new ArrayList<>(items);
+        }
+
+        public double getFullnessThreshold() {
+            return fullnessThreshold;
+        }
+
+        public void setFullnessThreshold(double fullnessThreshold) {
+            this.fullnessThreshold = fullnessThreshold;
+        }
+
+        public OrdersConfig copy() {
+            OrdersConfig copy = new OrdersConfig();
+            copy.setEnabled(this.enabled);
+            copy.setTargetPlayers(this.getTargetPlayers());
+            copy.setItems(this.getItems());
+            copy.setFullnessThreshold(this.fullnessThreshold);
+            return copy;
+        }
+    }
 
     public static final String DEFAULT_SYSTEM_PROMPT =
             "You are Macaloton, an autonomous Minecraft agent running on Macaloton. "
@@ -80,6 +185,21 @@ public class MacalotonConfig {
 
     @SerializedName("emergencyDisconnectOnVoidOrLava")
     private boolean emergencyDisconnectOnVoidOrLava = true;
+
+    @SerializedName("hudEnabled")
+    private boolean hudEnabled = true;
+
+    @SerializedName("rlMode")
+    private RlMode rlMode = RlMode.OFF;
+
+    @SerializedName("tokenBudget")
+    private int tokenBudget = 100_000;
+
+    @SerializedName("shop")
+    private ShopConfig shop = new ShopConfig();
+
+    @SerializedName("orders")
+    private OrdersConfig orders = new OrdersConfig();
 
     public static List<String> defaultAllowedCommandPrefixes() {
         return Arrays.asList(
@@ -229,5 +349,89 @@ public class MacalotonConfig {
 
     public void setEmergencyDisconnectOnVoidOrLava(boolean emergencyDisconnectOnVoidOrLava) {
         this.emergencyDisconnectOnVoidOrLava = emergencyDisconnectOnVoidOrLava;
+    }
+
+    public boolean isHudEnabled() {
+        return hudEnabled;
+    }
+
+    public void setHudEnabled(boolean hudEnabled) {
+        this.hudEnabled = hudEnabled;
+    }
+
+    public RlMode getRlMode() {
+        return rlMode == null ? RlMode.OFF : rlMode;
+    }
+
+    public void setRlMode(RlMode rlMode) {
+        this.rlMode = rlMode == null ? RlMode.OFF : rlMode;
+    }
+
+    public int getTokenBudget() {
+        return tokenBudget;
+    }
+
+    public void setTokenBudget(int tokenBudget) {
+        this.tokenBudget = tokenBudget;
+    }
+
+    public ShopConfig getShop() {
+        if (shop == null) {
+            shop = new ShopConfig();
+        }
+        return shop;
+    }
+
+    public void setShop(ShopConfig shop) {
+        this.shop = shop == null ? new ShopConfig() : shop;
+    }
+
+    public OrdersConfig getOrders() {
+        if (orders == null) {
+            orders = new OrdersConfig();
+        }
+        return orders;
+    }
+
+    public void setOrders(OrdersConfig orders) {
+        this.orders = orders == null ? new OrdersConfig() : orders;
+    }
+
+    public boolean isShopEffective() {
+        return isAutomationEnabled() && getShop().isEnabled();
+    }
+
+    public boolean isOrdersEffective() {
+        return isAutomationEnabled() && getOrders().isEnabled();
+    }
+
+    public MacalotonConfig copy() {
+        MacalotonConfig clone = new MacalotonConfig();
+        clone.setConfigVersion(this.configVersion);
+        clone.setAutomationEnabled(this.automationEnabled);
+        clone.setWhisperRouterEnabled(this.whisperRouterEnabled);
+        clone.setOwnerUsernames(this.getOwnerUsernames());
+        clone.systemPrompt = this.systemPrompt;
+        clone.setTemperature(this.temperature);
+        clone.setMaxTokens(this.maxTokens);
+        List<ProviderConfig> clonedProviders = new ArrayList<>();
+        for (ProviderConfig p : this.getProviders()) {
+            if (p != null) {
+                clonedProviders.add(p.copy());
+            }
+        }
+        clone.setProviders(clonedProviders);
+        clone.setSafetyEnabled(this.safetyEnabled);
+        clone.setAllowedCommandPrefixes(this.getAllowedCommandPrefixes());
+        clone.setBlockedCommands(this.getBlockedCommands());
+        clone.setMinHealthThreshold(this.minHealthThreshold);
+        clone.setMinFoodThreshold(this.minFoodThreshold);
+        clone.setEmergencyDisconnectOnVoidOrLava(this.emergencyDisconnectOnVoidOrLava);
+        clone.setHudEnabled(this.hudEnabled);
+        clone.setRlMode(this.getRlMode());
+        clone.setTokenBudget(this.tokenBudget);
+        clone.setShop(this.getShop().copy());
+        clone.setOrders(this.getOrders().copy());
+        return clone;
     }
 }

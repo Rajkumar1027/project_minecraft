@@ -56,7 +56,7 @@ import static macaloton.api.command.IMacalotonChatControl.FORCE_COMMAND_PREFIX;
 public class MacalotonCommand extends Command {
 
     public static final String ROOT_NAME = "macaloton";
-    private static final List<String> SUBCOMMANDS = Arrays.asList("help", "status", "safety", "reload", "version", "commands", "stop");
+    private static final List<String> SUBCOMMANDS = Arrays.asList("help", "status", "safety", "reload", "gui", "version", "commands", "stop");
 
     public MacalotonCommand(IMacaloton macaloton) {
         super(macaloton, ROOT_NAME);
@@ -108,6 +108,14 @@ public class MacalotonCommand extends Command {
                 args.requireMax(0);
                 handleReload();
                 break;
+            case "gui":
+                args.requireMax(0);
+                if (this.macaloton instanceof Macaloton impl) {
+                    impl.getMacalotonRuntime().openConfigScreen();
+                } else {
+                    logDirect("Macaloton GUI is unavailable on this IMacaloton instance.", ChatFormatting.RED);
+                }
+                break;
             case "version":
                 args.requireMax(0);
                 logVersion();
@@ -136,6 +144,7 @@ public class MacalotonCommand extends Command {
         logSubcommandLine(label, "status", "Show pathing, safety, LLM router, and provider health");
         logSubcommandLine(label, "safety", "Show or toggle command guardrails & survival failsafes (on|off)");
         logSubcommandLine(label, "reload", "Reload config/macaloton/config.json and secrets.json");
+        logSubcommandLine(label, "gui", "Open Macaloton configuration and status screen");
         logSubcommandLine(label, "version", "Show Macaloton and Minecraft target version");
         logSubcommandLine(label, "commands", "List all Macaloton/Macaloton commands");
         logSubcommandLine(label, "stop", "Cancel active pathing and processes");
@@ -344,6 +353,7 @@ public class MacalotonCommand extends Command {
                 "> macaloton status - Show pathing, safety, LLM router, and provider health",
                 "> macaloton safety [on|off] - Show or toggle command guardrails & survival failsafes",
                 "> macaloton reload - Reload config/macaloton/config.json and secrets.json",
+                "> macaloton gui - Open Macaloton configuration and status screen",
                 "> macaloton version - Show Macaloton version info",
                 "> macaloton commands [cmd] - List Macaloton/Macaloton commands",
                 "> macaloton stop - Cancel active pathing and processes"

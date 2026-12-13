@@ -31,6 +31,9 @@ import macaloton.config.MacalotonConfig;
 import macaloton.config.MacalotonConfigManager;
 import macaloton.diagnostics.BuildMetadata;
 import macaloton.diagnostics.MacalotonDiagnosticLog;
+import macaloton.gui.MacalotonBotState;
+import macaloton.gui.MacalotonKeybinds;
+import macaloton.gui.MacalotonScreen;
 import macaloton.llm.LlmCommandPlan;
 import macaloton.llm.LlmRouter;
 import macaloton.safety.CommandGuardrail;
@@ -127,12 +130,58 @@ public class MacalotonRuntime {
         return safetyMonitor;
     }
 
+    public long getTotalTokensUsed() {
+        return this.llmRouter.getTotalTokensUsed();
+    }
+
+    public long getShopSpendTotal() {
+        // M4 wires live server shop spend tracking; default is 0 until enabled.
+        return 0L;
+    }
+
+    public MacalotonBotState resolveBotState() {
+        Optional<IMacalotonProcess> active = this.macaloton.getPathingControlManager().mostRecentInControl();
+        if (active.isEmpty() && !this.macaloton.getPathingBehavior().isPathing()) {
+            return MacalotonBotState.IDLE;
+        }
+        String procName = active.map(p -> p.getClass().getSimpleName()).orElse("");
+        return switch (procName) {
+            case "MineProcess" -> MacalotonBotState.MINING;
+            case "BuilderProcess" -> MacalotonBotState.BUILDING;
+            case "InventoryPauserProcess" -> MacalotonBotState.MAINTENANCE;
+            case "BackfillProcess" -> MacalotonBotState.SURVIVAL;
+            default -> MacalotonBotState.DELIVERING;
+        };
+    }
+
+    public void openConfigScreen() {
+        Runnable open = () -> {
+            if (this.mc != null && this.mc.gui != null) {
+                this.mc.gui.setScreen(new MacalotonScreen(this));
+            }
+        };
+        if (this.mc != null) {
+            this.mc.execute(open);
+        }
+    }
+
     public IGameEventListener createGameEventListener() {
         return new AbstractGameEventListener() {
             @Override
             public void onTick(TickEvent event) {
                 if (event.getType() == TickEvent.Type.IN) {
                     evaluateSurvivalFailsafe();
+                    HookCircuitBreaker.global().runGuarded("MacalotonRuntime.gui", () -> {
+                        if (mc.player != null && mc.level != null && mc.gui != null && mc.gui.screen() == null) {
+                            while (MacalotonKeybinds.consumeOpenGuiPress()) {
+                                mc.gui.setScreen(new MacalotonScreen(MacalotonRuntime.this));
+                            }
+                        } else {
+                            while (MacalotonKeybinds.consumeOpenGuiPress()) {
+                                // drain queued clicks while another screen is open
+                            }
+                        }
+                    });
                 }
             }
 

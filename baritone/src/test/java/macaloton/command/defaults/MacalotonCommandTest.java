@@ -39,6 +39,7 @@ public class MacalotonCommandTest {
     public void matchesMacalotonSlashAndRootCommands() {
         assertTrue(MacalotonCommand.isRootCommand("macaloton"));
         assertTrue(MacalotonCommand.isRootCommand("  Macaloton status "));
+        assertTrue(MacalotonCommand.isRootCommand("macaloton gui"));
         assertTrue(MacalotonCommand.isRootCommand("macaloton\thelp"));
         assertFalse(MacalotonCommand.isRootCommand("macalotonx"));
         assertFalse(MacalotonCommand.isRootCommand("msg player hi"));
@@ -48,6 +49,7 @@ public class MacalotonCommandTest {
 
         assertTrue(MacalotonCommand.isSlashCommandPrefix("/macaloton"));
         assertTrue(MacalotonCommand.isSlashCommandPrefix("/macaloton status"));
+        assertTrue(MacalotonCommand.isSlashCommandPrefix("/macaloton gui"));
         assertFalse(MacalotonCommand.isSlashCommandPrefix("#macaloton status"));
         assertFalse(MacalotonCommand.isSlashCommandPrefix("/msg"));
         assertFalse(MacalotonCommand.isSlashCommandPrefix("/login myPassword"));
