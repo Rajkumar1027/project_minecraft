@@ -84,6 +84,34 @@ public class ProviderConfig {
         return enabled;
     }
 
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+    }
+
+    public void setTimeoutMs(int timeoutMs) {
+        this.timeoutMs = timeoutMs;
+    }
+
+    /**
+     * Returns {@code true} when {@code rawUrl} is a valid {@code http} or {@code https} URI with a host.
+     */
+    public static boolean isValidHttpUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            return false;
+        }
+        try {
+            URI uri = URI.create(rawUrl.trim());
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            return scheme != null
+                    && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    && host != null
+                    && !host.isBlank();
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     /**
      * Resolves the full OpenAI-compatible {@code chat/completions} endpoint URL.
      */

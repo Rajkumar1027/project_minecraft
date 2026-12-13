@@ -29,6 +29,8 @@ import java.util.List;
  */
 public class MacalotonConfig {
 
+    public static final int CURRENT_CONFIG_VERSION = 2;
+
     public static final String DEFAULT_SYSTEM_PROMPT =
             "You are Macaloton, an autonomous Minecraft agent running on Macaloton. "
                     + "Translate the owner's whisper into Macaloton/Macaloton commands. "
@@ -36,6 +38,9 @@ public class MacalotonConfig {
                     + "{\"commands\": [\"...\"], \"reply\": \"...\"} with no markdown or extra text. "
                     + "Commands must omit any leading # or / prefix (e.g. \"goto 100 64 -50\", \"mine diamond_ore 8\", \"stop\"). "
                     + "Keep reply concise (under 140 characters).";
+
+    @SerializedName("configVersion")
+    private int configVersion = CURRENT_CONFIG_VERSION;
 
     @SerializedName("automationEnabled")
     private boolean automationEnabled = false;
@@ -103,6 +108,22 @@ public class MacalotonConfig {
                 new ProviderConfig("groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "GROQ_API_KEY", 15000)
         ));
         return config;
+    }
+
+    public void setTemperature(double temperature) {
+        this.temperature = temperature;
+    }
+
+    public void setMaxTokens(int maxTokens) {
+        this.maxTokens = maxTokens;
+    }
+
+    public int getConfigVersion() {
+        return configVersion;
+    }
+
+    public void setConfigVersion(int configVersion) {
+        this.configVersion = configVersion;
     }
 
     public boolean isAutomationEnabled() {

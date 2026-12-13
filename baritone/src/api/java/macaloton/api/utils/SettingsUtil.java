@@ -33,13 +33,20 @@ import java.awt.*;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -49,10 +56,22 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 public class SettingsUtil {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger("Macaloton");
+
     public static final String SETTINGS_DEFAULT_NAME = "macaloton-settings.txt";
+    public static final String LEGACY_SETTINGS_DEFAULT_NAME = "settings.txt";
     private static final Pattern SETTING_PATTERN = Pattern.compile("^(?<setting>[^ ]+) +(?<value>.+)"); // key and value split by the first space
+    private static final DateTimeFormatter BACKUP_TS_FMT =
+            DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC);
+    private static final Map<String, String> LEGACY_SETTING_ALIASES = Map.of(
+            "allowjumpat256", "allowjumpatbuildlimit",
+            "shortbaritoneprefix", "shortmacalotonprefix"
+    );
 
 
     private static boolean isComment(String line) {
@@ -60,7 +79,7 @@ public class SettingsUtil {
     }
 
     private static void forEachLine(Path file, Consumer<String> consumer) throws IOException {
-        try (BufferedReader scan = Files.newBufferedReader(file)) {
+        try (BufferedReader scan = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             String line;
             while ((line = scan.readLine()) != null) {
                 if (line.isEmpty() || isComment(line)) {
@@ -72,32 +91,101 @@ public class SettingsUtil {
     }
 
     public static void readAndApply(Settings settings, String settingsName) {
+        Minecraft mc = Minecraft.getInstance();
+        Path gameDir = mc != null ? mc.gameDirectory.toPath() : Path.of(".");
+        readAndApply(settings, gameDir, settingsName, msg -> {
+            LOGGER.warn(msg);
+            if (Minecraft.getInstance() != null) {
+                Helper.HELPER.logDirect(msg);
+            }
+        });
+    }
+
+    public static void readAndApply(Settings settings, Path gameDir, String settingsName, Consumer<String> messageSink) {
+        Path primary = settingsPath(gameDir, settingsName);
+        Path target = primary;
+        boolean usingLegacy = false;
+        if (!Files.exists(primary)) {
+            Path legacy = legacySettingsPath(gameDir, settingsName);
+            if (Files.exists(legacy)) {
+                target = legacy;
+                usingLegacy = true;
+            }
+        }
+
+        if (usingLegacy) {
+            emit(messageSink, "Reading legacy Baritone settings from " + target.getFileName() + ".");
+        }
+
         try {
-            forEachLine(settingsByName(settingsName), line -> {
+            forEachLine(target, line -> {
                 Matcher matcher = SETTING_PATTERN.matcher(line);
                 if (!matcher.matches()) {
-                    Helper.HELPER.logDirect("Invalid syntax in setting file: " + line);
+                    emit(messageSink, "Invalid syntax in setting file: " + line);
                     return;
                 }
 
-                String settingName = matcher.group("setting").toLowerCase();
+                String settingName = mapSettingAlias(matcher.group("setting").toLowerCase(Locale.ROOT));
                 String settingValue = matcher.group("value");
-                // TODO remove soonish
-                if ("allowjumpat256".equals(settingName)) {
-                    settingName = "allowjumpatbuildlimit";
-                }
                 try {
                     parseAndApply(settings, settingName, settingValue);
                 } catch (Exception ex) {
-                    Helper.HELPER.logDirect("Unable to parse line " + line);
-                    ex.printStackTrace();
+                    emit(messageSink, "Unable to parse setting line '" + line + "': " + ex.getClass().getSimpleName());
                 }
             });
         } catch (NoSuchFileException ignored) {
-            Helper.HELPER.logDirect("Macaloton settings file not found, resetting.");
+            emit(messageSink, "Macaloton settings file not found, resetting.");
+        } catch (IOException | UncheckedIOException ex) {
+            Path backup = backupUnreadableSettingsFile(target);
+            if (backup != null) {
+                emit(messageSink, "Settings file unreadable (" + ex.getClass().getSimpleName()
+                        + "); backed up to " + backup.getFileName() + ", using default values.");
+            } else {
+                emit(messageSink, "Exception while reading Macaloton settings (" + ex.getClass().getSimpleName() + "); using default values.");
+            }
         } catch (Exception ex) {
-            Helper.HELPER.logDirect("Exception while reading Macaloton settings, some settings may be reset to default values!");
-            ex.printStackTrace();
+            emit(messageSink, "Exception while reading Macaloton settings (" + ex.getClass().getSimpleName() + "), some settings may stay default!");
+        }
+    }
+
+    static String mapSettingAlias(String lowerSettingName) {
+        if (lowerSettingName == null) {
+            return null;
+        }
+        return LEGACY_SETTING_ALIASES.getOrDefault(lowerSettingName, lowerSettingName);
+    }
+
+    static Path settingsPath(Path gameDir, String name) {
+        return gameDir.resolve("config").resolve("macaloton").resolve(name);
+    }
+
+    static Path legacySettingsPath(Path gameDir, String name) {
+        String legacyName = SETTINGS_DEFAULT_NAME.equals(name) ? LEGACY_SETTINGS_DEFAULT_NAME : name;
+        return gameDir.resolve("baritone").resolve(legacyName);
+    }
+
+    private static void emit(Consumer<String> sink, String message) {
+        if (sink != null) {
+            sink.accept(message);
+        }
+    }
+
+    private static Path backupUnreadableSettingsFile(Path sourceFile) {
+        try {
+            if (sourceFile == null || !Files.isRegularFile(sourceFile)) {
+                return null;
+            }
+            String stamp = BACKUP_TS_FMT.format(Instant.now());
+            String baseName = sourceFile.getFileName().toString() + ".bad-" + stamp;
+            Path target = sourceFile.resolveSibling(baseName);
+            int counter = 1;
+            while (Files.exists(target)) {
+                target = sourceFile.resolveSibling(baseName + "-" + counter++);
+            }
+            Files.move(sourceFile, target, StandardCopyOption.REPLACE_EXISTING);
+            return target;
+        } catch (IOException ignored) {
+            return null;
         }
     }
 
@@ -107,19 +195,21 @@ public class SettingsUtil {
             if (settingsFile.getParent() != null) {
                 Files.createDirectories(settingsFile.getParent());
             }
-            try (BufferedWriter out = Files.newBufferedWriter(settingsFile)) {
+            try (BufferedWriter out = Files.newBufferedWriter(settingsFile, StandardCharsets.UTF_8)) {
                 for (Settings.Setting setting : modifiedSettings(settings)) {
                     out.write(settingToString(setting) + "\n");
                 }
             }
         } catch (Exception ex) {
-            Helper.HELPER.logDirect("Exception thrown while saving Macaloton settings!");
-            ex.printStackTrace();
+            if (Minecraft.getInstance() != null) {
+                Helper.HELPER.logDirect("Exception thrown while saving Macaloton settings!");
+            }
+            LOGGER.warn("Failed to save Macaloton settings", ex);
         }
     }
 
     private static Path settingsByName(String name) {
-        return Minecraft.getInstance().gameDirectory.toPath().resolve("config").resolve("macaloton").resolve(name);
+        return settingsPath(Minecraft.getInstance().gameDirectory.toPath(), name);
     }
 
     public static List<Settings.Setting> modifiedSettings(Settings settings) {

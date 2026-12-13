@@ -19,76 +19,393 @@ package macaloton.config;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.reflect.TypeToken;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
  * Loads and reloads {@code config/macaloton/config.json} and {@code config/macaloton/secrets.json},
- * falling back to OS environment variables when a secret key is absent or blank in {@code secrets.json}.
+ * isolating failures between files, backing up invalid {@code config.json} files without touching
+ * {@code secrets.json}, and falling back to environment variables for missing/unreadable secrets.
  */
 public class MacalotonConfigManager {
 
+    public enum LoadState {
+        NOT_LOADED,
+        LOADED,
+        CREATED_DEFAULT,
+        MIGRATED,
+        DEFAULTED_ON_ERROR
+    }
+
+    private static final Logger LOGGER = LoggerFactory.getLogger("Macaloton");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
-    private static final Type SECRETS_MAP_TYPE = new TypeToken<Map<String, String>>() {}.getType();
+    private static final DateTimeFormatter BACKUP_TS_FMT =
+            DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC);
 
     private final Path configDir;
     private final Path configFile;
     private final Path secretsFile;
     private final Function<String, String> envLookup;
+    private final Consumer<String> warningSink;
 
     private volatile MacalotonConfig config = MacalotonConfig.createDefault();
     private volatile Map<String, String> secrets = Collections.emptyMap();
+    private volatile LoadState configLoadState = LoadState.NOT_LOADED;
     private volatile String lastLoadError;
+    private volatile String lastSecretsError;
+    private volatile List<String> validationWarnings = Collections.emptyList();
 
     public MacalotonConfigManager(Path gameDir) {
-        this(gameDir.resolve("config").resolve("macaloton"), System::getenv);
+        this(gameDir.resolve("config").resolve("macaloton"), System::getenv, LOGGER::warn);
     }
 
     public MacalotonConfigManager(Path configDir, Function<String, String> envLookup) {
+        this(configDir, envLookup, LOGGER::warn);
+    }
+
+    public MacalotonConfigManager(Path configDir, Function<String, String> envLookup, Consumer<String> warningSink) {
         this.configDir = Objects.requireNonNull(configDir, "configDir");
         this.configFile = configDir.resolve("config.json");
         this.secretsFile = configDir.resolve("secrets.json");
         this.envLookup = Objects.requireNonNull(envLookup, "envLookup");
+        this.warningSink = Objects.requireNonNull(warningSink, "warningSink");
     }
 
     public synchronized void loadOrCreate() {
         this.lastLoadError = null;
+        this.lastSecretsError = null;
+        List<String> warnings = new ArrayList<>();
+
         try {
             Files.createDirectories(this.configDir);
+        } catch (IOException e) {
+            String err = e.getClass().getSimpleName() + ": unable to create config directory";
+            this.config = MacalotonConfig.createDefault();
+            this.configLoadState = LoadState.DEFAULTED_ON_ERROR;
+            this.lastLoadError = err;
+            this.secrets = Collections.emptyMap();
+            this.lastSecretsError = err;
+            this.validationWarnings = Collections.singletonList(err);
+            this.warningSink.accept("Macaloton failed to create config directory; using in-memory defaults and environment variables");
+            return;
+        }
 
+        loadConfigSection(warnings);
+        loadSecretsSection(warnings);
+        this.validationWarnings = Collections.unmodifiableList(warnings);
+    }
+
+    private void loadConfigSection(List<String> warnings) {
+        try {
             if (!Files.exists(this.configFile)) {
                 MacalotonConfig defaults = MacalotonConfig.createDefault();
                 Files.writeString(this.configFile, GSON.toJson(defaults) + "\n", StandardCharsets.UTF_8);
+                this.config = defaults;
+                this.configLoadState = LoadState.CREATED_DEFAULT;
+                return;
             }
+
+            String rawConfig = Files.readString(this.configFile, StandardCharsets.UTF_8);
+            JsonObject rootObj = parseConfigObjectStrict(rawConfig);
+            MacalotonConfig parsed = GSON.fromJson(rootObj, MacalotonConfig.class);
+            if (parsed == null) {
+                throw new IllegalArgumentException("Empty parsed config object");
+            }
+            boolean migrated = validateAndMigrateConfig(parsed, rootObj, warnings);
+            this.config = parsed;
+            this.configLoadState = migrated ? LoadState.MIGRATED : LoadState.LOADED;
+        } catch (Exception e) {
+            Path backedUp = backupBadFile(this.configFile);
+            this.config = MacalotonConfig.createDefault();
+            this.configLoadState = LoadState.DEFAULTED_ON_ERROR;
+            String reason = safeReason(e);
+            this.lastLoadError = e.getClass().getSimpleName() + ": " + reason;
+            String backupName = backedUp != null ? backedUp.getFileName().toString() : "(backup failed)";
+            String msg = "Macaloton invalid config.json backed up to " + backupName + "; using defaults in memory (" + this.lastLoadError + ")";
+            warnings.add(msg);
+            this.warningSink.accept(msg);
+        }
+    }
+
+    private void loadSecretsSection(List<String> warnings) {
+        // Strictly never rename, overwrite, or delete an existing secrets.json.
+        try {
             if (!Files.exists(this.secretsFile)) {
                 Map<String, String> template = new LinkedHashMap<>();
                 template.put("OPENAI_API_KEY", "");
                 template.put("OPENROUTER_API_KEY", "");
                 template.put("GROQ_API_KEY", "");
                 Files.writeString(this.secretsFile, GSON.toJson(template) + "\n", StandardCharsets.UTF_8);
+                this.secrets = Collections.emptyMap();
+                return;
             }
 
-            String configJson = Files.readString(this.configFile, StandardCharsets.UTF_8);
-            MacalotonConfig parsedConfig = GSON.fromJson(configJson, MacalotonConfig.class);
-            this.config = parsedConfig != null ? parsedConfig : MacalotonConfig.createDefault();
-
-            String secretsJson = Files.readString(this.secretsFile, StandardCharsets.UTF_8);
-            Map<String, String> parsedSecrets = GSON.fromJson(secretsJson, SECRETS_MAP_TYPE);
-            this.secrets = parsedSecrets != null ? Collections.unmodifiableMap(new LinkedHashMap<>(parsedSecrets)) : Collections.emptyMap();
+            String rawSecrets = Files.readString(this.secretsFile, StandardCharsets.UTF_8);
+            if (rawSecrets.isBlank()) {
+                throw new IllegalArgumentException("Empty secrets.json");
+            }
+            JsonElement root = JsonParser.parseString(rawSecrets);
+            if (!root.isJsonObject()) {
+                throw new IllegalArgumentException("secrets.json must be a JSON object");
+            }
+            JsonObject obj = root.getAsJsonObject();
+            Map<String, String> parsed = new LinkedHashMap<>();
+            for (Map.Entry<String, JsonElement> entry : obj.entrySet()) {
+                JsonElement val = entry.getValue();
+                if (val == null || val.isJsonNull()) {
+                    continue;
+                }
+                if (!val.isJsonPrimitive() || !((JsonPrimitive) val).isString()) {
+                    throw new IllegalArgumentException("secrets.json values must be strings");
+                }
+                parsed.put(entry.getKey(), val.getAsString());
+            }
+            this.secrets = Collections.unmodifiableMap(parsed);
         } catch (Exception e) {
-            this.lastLoadError = e.getClass().getSimpleName() + ": " + e.getMessage();
+            this.secrets = Collections.emptyMap();
+            this.lastSecretsError = e.getClass().getSimpleName() + ": using environment variables";
+            String msg = "Macaloton failed to read secrets.json (" + e.getClass().getSimpleName() + "); using environment variables in memory";
+            warnings.add(msg);
+            this.warningSink.accept(msg);
         }
+    }
+
+    private static JsonObject parseConfigObjectStrict(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new IllegalArgumentException("Empty config.json");
+        }
+        JsonElement root = JsonParser.parseString(raw);
+        if (!root.isJsonObject()) {
+            throw new IllegalArgumentException("config.json must be a JSON object");
+        }
+        JsonObject obj = root.getAsJsonObject();
+        validateExpectedTypes(obj);
+        return obj;
+    }
+
+    private static void validateExpectedTypes(JsonObject obj) {
+        requireOptionalNumber(obj, "configVersion");
+        requireOptionalBoolean(obj, "automationEnabled");
+        requireOptionalBoolean(obj, "whisperRouterEnabled");
+        requireOptionalBoolean(obj, "safetyEnabled");
+        requireOptionalBoolean(obj, "emergencyDisconnectOnVoidOrLava");
+        requireOptionalNumber(obj, "temperature");
+        requireOptionalNumber(obj, "maxTokens");
+        requireOptionalNumber(obj, "minHealthThreshold");
+        requireOptionalNumber(obj, "minFoodThreshold");
+        requireOptionalString(obj, "systemPrompt");
+        requireOptionalStringArray(obj, "ownerUsernames");
+        requireOptionalStringArray(obj, "allowedCommandPrefixes");
+        requireOptionalStringArray(obj, "blockedCommands");
+
+        if (obj.has("providers") && !obj.get("providers").isJsonNull()) {
+            JsonElement providersElem = obj.get("providers");
+            if (!providersElem.isJsonArray()) {
+                throw new IllegalArgumentException("'providers' must be an array");
+            }
+            JsonArray arr = providersElem.getAsJsonArray();
+            for (JsonElement elem : arr) {
+                if (elem == null || elem.isJsonNull()) {
+                    continue;
+                }
+                if (!elem.isJsonObject()) {
+                    throw new IllegalArgumentException("Every entry in 'providers' must be an object");
+                }
+                JsonObject pObj = elem.getAsJsonObject();
+                requireOptionalString(pObj, "name");
+                requireOptionalString(pObj, "baseUrl");
+                requireOptionalString(pObj, "model");
+                requireOptionalString(pObj, "secretKey");
+                requireOptionalNumber(pObj, "timeoutMs");
+                requireOptionalBoolean(pObj, "enabled");
+            }
+        }
+    }
+
+    private boolean validateAndMigrateConfig(MacalotonConfig cfg, JsonObject rawObj, List<String> warnings) {
+        boolean migrated = false;
+
+        int rawVersion = rawObj.has("configVersion") && !rawObj.get("configVersion").isJsonNull()
+                ? rawObj.get("configVersion").getAsInt()
+                : 0;
+        if (rawVersion < MacalotonConfig.CURRENT_CONFIG_VERSION) {
+            cfg.setConfigVersion(MacalotonConfig.CURRENT_CONFIG_VERSION);
+            migrated = true;
+        }
+
+        if (!rawObj.has("ownerUsernames") || rawObj.get("ownerUsernames").isJsonNull()) {
+            cfg.setOwnerUsernames(Collections.emptyList());
+        } else {
+            cfg.setOwnerUsernames(sanitizeNonBlankStrings(cfg.getOwnerUsernames()));
+        }
+
+        if (!rawObj.has("allowedCommandPrefixes") || rawObj.get("allowedCommandPrefixes").isJsonNull()) {
+            cfg.setAllowedCommandPrefixes(MacalotonConfig.defaultAllowedCommandPrefixes());
+            migrated = true;
+        } else {
+            cfg.setAllowedCommandPrefixes(sanitizeNonBlankStrings(cfg.getAllowedCommandPrefixes()));
+        }
+
+        if (!rawObj.has("blockedCommands") || rawObj.get("blockedCommands").isJsonNull()) {
+            cfg.setBlockedCommands(MacalotonConfig.defaultBlockedCommands());
+            migrated = true;
+        } else {
+            cfg.setBlockedCommands(sanitizeNonBlankStrings(cfg.getBlockedCommands()));
+        }
+
+        if (!rawObj.has("providers") || rawObj.get("providers").isJsonNull()) {
+            cfg.setProviders(MacalotonConfig.createDefault().getProviders());
+            migrated = true;
+        } else {
+            List<ProviderConfig> cleanProviders = new ArrayList<>();
+            for (ProviderConfig p : cfg.getProviders()) {
+                if (p == null) {
+                    migrated = true;
+                    continue;
+                }
+                if (p.getTimeoutMs() <= 0) {
+                    p.setTimeoutMs(15000);
+                    migrated = true;
+                }
+                if (!ProviderConfig.isValidHttpUrl(p.getBaseUrl())) {
+                    if (p.isEnabled()) {
+                        p.setEnabled(false);
+                        String warn = "Macaloton config disabled provider '" + p.getName() + "' due to invalid baseUrl";
+                        warnings.add(warn);
+                        this.warningSink.accept(warn);
+                    }
+                    migrated = true;
+                }
+                cleanProviders.add(p);
+            }
+            cfg.setProviders(cleanProviders);
+        }
+
+        double temp = cfg.getTemperature();
+        if (Double.isNaN(temp) || Double.isInfinite(temp) || temp < 0.0 || temp > 2.0) {
+            cfg.setTemperature(0.2);
+            migrated = true;
+        }
+        if (cfg.getMaxTokens() <= 0) {
+            cfg.setMaxTokens(256);
+            migrated = true;
+        }
+        double minHp = cfg.getMinHealthThreshold();
+        if (Double.isNaN(minHp) || Double.isInfinite(minHp) || minHp < 0.0) {
+            cfg.setMinHealthThreshold(6.0);
+            migrated = true;
+        }
+
+        return migrated;
+    }
+
+    private static List<String> sanitizeNonBlankStrings(List<String> input) {
+        List<String> clean = new ArrayList<>();
+        if (input != null) {
+            for (String s : input) {
+                if (s != null && !s.isBlank()) {
+                    clean.add(s.trim());
+                }
+            }
+        }
+        return clean;
+    }
+
+    private static void requireOptionalBoolean(JsonObject obj, String field) {
+        if (!obj.has(field) || obj.get(field).isJsonNull()) {
+            return;
+        }
+        JsonElement el = obj.get(field);
+        if (!el.isJsonPrimitive() || !((JsonPrimitive) el).isBoolean()) {
+            throw new IllegalArgumentException("'" + field + "' must be a boolean");
+        }
+    }
+
+    private static void requireOptionalNumber(JsonObject obj, String field) {
+        if (!obj.has(field) || obj.get(field).isJsonNull()) {
+            return;
+        }
+        JsonElement el = obj.get(field);
+        if (!el.isJsonPrimitive() || !((JsonPrimitive) el).isNumber()) {
+            throw new IllegalArgumentException("'" + field + "' must be a number");
+        }
+    }
+
+    private static void requireOptionalString(JsonObject obj, String field) {
+        if (!obj.has(field) || obj.get(field).isJsonNull()) {
+            return;
+        }
+        JsonElement el = obj.get(field);
+        if (!el.isJsonPrimitive() || !((JsonPrimitive) el).isString()) {
+            throw new IllegalArgumentException("'" + field + "' must be a string");
+        }
+    }
+
+    private static void requireOptionalStringArray(JsonObject obj, String field) {
+        if (!obj.has(field) || obj.get(field).isJsonNull()) {
+            return;
+        }
+        JsonElement el = obj.get(field);
+        if (!el.isJsonArray()) {
+            throw new IllegalArgumentException("'" + field + "' must be an array");
+        }
+        for (JsonElement item : el.getAsJsonArray()) {
+            if (item == null || item.isJsonNull()) {
+                continue;
+            }
+            if (!item.isJsonPrimitive() || !((JsonPrimitive) item).isString()) {
+                throw new IllegalArgumentException("Every entry in '" + field + "' must be a string");
+            }
+        }
+    }
+
+    private Path backupBadFile(Path sourceFile) {
+        try {
+            if (!Files.exists(sourceFile)) {
+                return null;
+            }
+            String stamp = BACKUP_TS_FMT.format(Instant.now());
+            String baseName = sourceFile.getFileName().toString() + ".bad-" + stamp;
+            Path target = sourceFile.resolveSibling(baseName);
+            int counter = 1;
+            while (Files.exists(target)) {
+                target = sourceFile.resolveSibling(baseName + "-" + counter++);
+            }
+            Files.move(sourceFile, target, StandardCopyOption.REPLACE_EXISTING);
+            return target;
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
+    private static String safeReason(Throwable t) {
+        if (t instanceof IllegalArgumentException && t.getMessage() != null && !t.getMessage().isBlank()) {
+            return t.getMessage();
+        }
+        return t.getClass().getSimpleName();
     }
 
     public MacalotonConfig getConfig() {
@@ -107,8 +424,27 @@ public class MacalotonConfigManager {
         return secretsFile;
     }
 
+    public LoadState getConfigLoadState() {
+        return configLoadState;
+    }
+
     public String getLastLoadError() {
+        if (lastLoadError != null) {
+            return lastLoadError;
+        }
+        return lastSecretsError;
+    }
+
+    public String getLastConfigError() {
         return lastLoadError;
+    }
+
+    public String getLastSecretsError() {
+        return lastSecretsError;
+    }
+
+    public List<String> getValidationWarnings() {
+        return validationWarnings;
     }
 
     /**
