@@ -31,6 +31,7 @@ public final class WhisperParser {
     private static final Pattern VANILLA_WHISPER = Pattern.compile("^([A-Za-z0-9_]{1,16}) whispers to you: (.+)$");
     private static final Pattern BRACKET_ARROW = Pattern.compile("^\\[([A-Za-z0-9_]{1,16}) -> ([^\\]]+)] (.+)$");
     private static final Pattern FROM_PREFIX = Pattern.compile("^From ([A-Za-z0-9_]{1,16}): (.+)$");
+    private static final Pattern FROM_PAREN = Pattern.compile("^\\(From\\s+([A-Za-z0-9_]{1,16})\\)(?::)?\\s+(.+)$");
     private static final Pattern FORMATTING_CODES = Pattern.compile("§.");
 
     private WhisperParser() {
@@ -67,6 +68,11 @@ public final class WhisperParser {
             Matcher from = FROM_PREFIX.matcher(clean);
             if (from.matches()) {
                 return createWhisper(from.group(1), from.group(2));
+            }
+
+            Matcher fromParen = FROM_PAREN.matcher(clean);
+            if (fromParen.matches()) {
+                return createWhisper(fromParen.group(1), fromParen.group(2));
             }
         } catch (Throwable ignored) {
             return null;

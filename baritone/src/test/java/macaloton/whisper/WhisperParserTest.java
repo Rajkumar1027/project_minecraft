@@ -46,11 +46,32 @@ public class WhisperParserTest {
         assertNotNull(fromFmt);
         assertEquals("Charlie", fromFmt.sender());
         assertEquals("status", fromFmt.message());
+
+        WhisperParser.IncomingWhisper fromParen = WhisperParser.parseSystemWhisper("(From SHIFT) macaloton stop", "Bot");
+        assertNotNull(fromParen);
+        assertEquals("SHIFT", fromParen.sender());
+        assertEquals("macaloton stop", fromParen.message());
+
+        WhisperParser.IncomingWhisper fromParenFormatted = WhisperParser.parseSystemWhisper("§7(From §bSHIFT§7) §fstatus", "Bot");
+        assertNotNull(fromParenFormatted);
+        assertEquals("SHIFT", fromParenFormatted.sender());
+        assertEquals("status", fromParenFormatted.message());
+
+        WhisperParser.IncomingWhisper fromParenColon = WhisperParser.parseSystemWhisper("(From SHIFT): mine oak_log 8", "Bot");
+        assertNotNull(fromParenColon);
+        assertEquals("SHIFT", fromParenColon.sender());
+        assertEquals("mine oak_log 8", fromParenColon.message());
     }
 
     @Test
     public void ignoresNormalChatAndOutgoingWhispers() {
         assertNull(WhisperParser.parseSystemWhisper("<Alice> hello everyone", "Bot"));
+        assertNull(WhisperParser.parseSystemWhisper("<Alice> (From SHIFT) macaloton stop", "Bot"));
+        assertNull(WhisperParser.parseSystemWhisper("[Rank] Player: message", "Bot"));
+        assertNull(WhisperParser.parseSystemWhisper("[Rank] Player: (From SHIFT) macaloton stop", "Bot"));
+        assertNull(WhisperParser.parseSystemWhisper("(From ) macaloton stop", "Bot"));
+        assertNull(WhisperParser.parseSystemWhisper("(From SHIFT)   ", "Bot"));
+        assertNull(WhisperParser.parseSystemWhisper("(From Bad Name) macaloton stop", "Bot"));
         assertNull(WhisperParser.parseSystemWhisper("[me -> Alice] hello", "Bot"));
         assertNull(WhisperParser.parseSystemWhisper("[Alice -> SomeoneElse] hi", "Bot"));
         assertNull(WhisperParser.parseSystemWhisper("", "Bot"));

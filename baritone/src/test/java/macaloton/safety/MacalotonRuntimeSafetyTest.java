@@ -20,9 +20,15 @@ package macaloton.safety;
 import macaloton.MacalotonRuntime;
 import macaloton.MacalotonRuntime.WhisperAction;
 import macaloton.config.MacalotonConfig;
+import macaloton.config.MacalotonConfigManager;
+import macaloton.llm.LlmRouter;
+import macaloton.whisper.WhisperParser;
 import org.junit.Test;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -101,5 +107,41 @@ public class MacalotonRuntimeSafetyTest {
 
         config.setSafetyEnabled(false);
         assertFalse(MacalotonRuntime.shouldEvaluateSurvivalFailsafe(config, true));
+    }
+
+    @Test
+    public void customParenthesizedOwnerWhisperTriggersKillSwitchAndBumpsGenerationId() throws Exception {
+        Path tempDir = Files.createTempDirectory("macaloton-whisper-kill-test");
+        try {
+            MacalotonConfigManager mgr = new MacalotonConfigManager(tempDir, ignored -> null);
+            mgr.loadOrCreate();
+            MacalotonConfig config = mgr.getConfig();
+            config.setOwnerUsernames(List.of("SHIFT"));
+            LlmRouter router = new LlmRouter(mgr, (u, k, b, t) -> new CompletableFuture<>());
+
+            long initialGen = router.getCurrentGenerationId();
+            WhisperParser.IncomingWhisper parsed = WhisperParser.parseSystemWhisper("(From SHIFT) macaloton stop", "Bot");
+            assertEquals("SHIFT", parsed.sender());
+            assertEquals("macaloton stop", parsed.message());
+            assertEquals(WhisperAction.KILL_SWITCH,
+                    MacalotonRuntime.classifyIncomingWhisper(true, config, parsed.sender(), parsed.message()));
+
+            long bumped = router.bumpGeneration();
+            assertEquals(initialGen + 1L, bumped);
+            assertEquals(initialGen + 1L, router.getCurrentGenerationId());
+
+            // Non-owner in same format is strictly ignored
+            WhisperParser.IncomingWhisper nonOwner = WhisperParser.parseSystemWhisper("(From Intruder) macaloton stop", "Bot");
+            assertEquals(WhisperAction.IGNORE,
+                    MacalotonRuntime.classifyIncomingWhisper(true, config, nonOwner.sender(), nonOwner.message()));
+
+            // Public chat mimicking format does not parse as a whisper
+            assertEquals(null, WhisperParser.parseSystemWhisper("<SHIFT> macaloton stop", "Bot"));
+            assertEquals(null, WhisperParser.parseSystemWhisper("[Admin] SHIFT: macaloton stop", "Bot"));
+        } finally {
+            Files.walk(tempDir)
+                    .sorted((a, b) -> b.compareTo(a))
+                    .forEach(p -> p.toFile().delete());
+        }
     }
 }
