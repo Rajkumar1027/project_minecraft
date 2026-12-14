@@ -40,6 +40,9 @@ import macaloton.safety.CommandGuardrail;
 import macaloton.safety.HookCircuitBreaker;
 import macaloton.safety.SafetyMonitor;
 import macaloton.safety.SurvivalFailsafe;
+import macaloton.state.MacalotonStateProvider;
+import macaloton.state.MacalotonStateSnapshot;
+import macaloton.state.StateEventHistory;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -85,6 +88,7 @@ public class MacalotonRuntime {
     private final MacalotonConfigManager configManager;
     private final LlmRouter llmRouter;
     private final SafetyMonitor safetyMonitor = new SafetyMonitor();
+    private final StateEventHistory stateEventHistory = new StateEventHistory();
     private final AtomicBoolean disconnectInFlight = new AtomicBoolean(false);
     private final Map<String, Long> recentOutgoingReplies = new ConcurrentHashMap<>();
 
@@ -128,6 +132,14 @@ public class MacalotonRuntime {
 
     public SafetyMonitor getSafetyMonitor() {
         return safetyMonitor;
+    }
+
+    public StateEventHistory getStateEventHistory() {
+        return stateEventHistory;
+    }
+
+    public MacalotonStateSnapshot captureStateSnapshot() {
+        return MacalotonStateProvider.capture(this.mc, this.macaloton, this, this.stateEventHistory);
     }
 
     public long getTotalTokensUsed() {
@@ -436,22 +448,10 @@ public class MacalotonRuntime {
     }
 
     private String buildPrompt(String sender, String whisperBody) {
-        LocalPlayer player = this.mc.player;
+        MacalotonStateSnapshot snapshot = captureStateSnapshot();
         StringBuilder sb = new StringBuilder();
         sb.append("Owner '").append(sender).append("' whispered: ").append(whisperBody);
-        if (player != null) {
-            sb.append("\nPlayer pos: ")
-                    .append(player.blockPosition().getX()).append(' ')
-                    .append(player.blockPosition().getY()).append(' ')
-                    .append(player.blockPosition().getZ());
-        }
-        Optional<IMacalotonProcess> active = this.macaloton.getPathingControlManager().mostRecentInControl();
-        Goal goal = this.macaloton.getPathingBehavior().getGoal();
-        sb.append("\nPathing: ").append(this.macaloton.getPathingBehavior().isPathing() ? "active" : "idle");
-        active.ifPresent(proc -> sb.append(", process=").append(proc.displayName()));
-        if (goal != null) {
-            sb.append(", goal=").append(goal);
-        }
+        sb.append('\n').append(snapshot.toPromptSummary());
         return sb.toString();
     }
 

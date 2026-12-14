@@ -67,6 +67,10 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
         super(macaloton);
     }
 
+    public BlockOptionalMetaLookup getFilter() {
+        return filter;
+    }
+
     @Override
     public boolean isActive() {
         return filter != null;

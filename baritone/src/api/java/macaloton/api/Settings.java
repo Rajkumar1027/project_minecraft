@@ -1205,6 +1205,21 @@ public final class Settings {
     public final Setting<Boolean> mineScanDroppedItems = new Setting<>(true);
 
     /**
+     * Collect nearby matching dropped items after breaking blocks before advancing to distant targets.
+     */
+    public final Setting<Boolean> universalDropVerification = new Setting<>(true);
+
+    /**
+     * Maximum ticks spent trying to collect a single dropped item before skipping it cleanly.
+     */
+    public final Setting<Integer> dropPickupTimeoutTicks = new Setting<>(60);
+
+    /**
+     * Radius in blocks around the player to scan for matching dropped items.
+     */
+    public final Setting<Double> dropScanRadius = new Setting<>(8.0);
+
+    /**
      * While mining, should it also consider dropped items of the correct type as if they were broken with silk touch as a pathing destination.
      */
     public final Setting<Boolean> mineDropsConsiderSilkTouch = new Setting<>(true);

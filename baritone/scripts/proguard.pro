@@ -57,8 +57,9 @@
 -keep class macaloton.launch.** { *; }
 -keep class macaloton.utils.accessor.** { *; }
 
-# Keep Macaloton config, GUI, and LLM DTOs
+# Keep Macaloton config, state, GUI, and LLM DTOs
 -keep class macaloton.config.** { *; }
+-keep class macaloton.state.** { *; }
 -keep class macaloton.gui.** { *; }
 -keep class macaloton.llm.dto.** { *; }
 
@@ -70,6 +71,8 @@
 -keepnames class macaloton.whisper.** { <methods>; }
 -keepnames class macaloton.process.BreathRecoveryProcess { <methods>; }
 -keepnames class macaloton.process.BreathStateMachine { <methods>; }
+-keepnames class macaloton.process.DropVerificationProcess { <methods>; }
+-keepnames class macaloton.process.DropVerificationTracker { <methods>; }
 
 # Keep optional-mod schematic bridge classes and methods
 -keep class macaloton.utils.schematic.schematica.** { *; }

@@ -58,6 +58,10 @@ public class SettingsDefaultsTest {
         assertTrue(settings.breathManagement.defaultValue);
         assertEquals(Integer.valueOf(100), settings.breathReserveTicks.defaultValue);
         assertEquals(0.9d, settings.breathResumeFraction.defaultValue, 1e-6);
+
+        assertTrue(settings.universalDropVerification.defaultValue);
+        assertEquals(Integer.valueOf(60), settings.dropPickupTimeoutTicks.defaultValue);
+        assertEquals(8.0d, settings.dropScanRadius.defaultValue, 1e-6);
     }
 
     @Test
