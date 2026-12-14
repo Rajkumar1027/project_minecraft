@@ -61,6 +61,7 @@
 -keep class macaloton.config.** { *; }
 -keep class macaloton.state.** { *; }
 -keep class macaloton.shop.** { *; }
+-keep class macaloton.orders.** { *; }
 -keep class macaloton.gui.** { *; }
 -keep class macaloton.llm.dto.** { *; }
 
@@ -74,6 +75,7 @@
 -keepnames class macaloton.process.BreathStateMachine { <methods>; }
 -keepnames class macaloton.process.DropVerificationProcess { <methods>; }
 -keepnames class macaloton.process.DropVerificationTracker { <methods>; }
+-keepnames class macaloton.process.OrdersDepositProcess { <methods>; }
 
 # Keep optional-mod schematic bridge classes and methods
 -keep class macaloton.utils.schematic.schematica.** { *; }

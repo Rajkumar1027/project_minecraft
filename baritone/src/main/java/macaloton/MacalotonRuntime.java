@@ -40,6 +40,7 @@ import macaloton.safety.CommandGuardrail;
 import macaloton.safety.HookCircuitBreaker;
 import macaloton.safety.SafetyMonitor;
 import macaloton.safety.SurvivalFailsafe;
+import macaloton.orders.OrdersNavigator;
 import macaloton.shop.ShopNavigator;
 import macaloton.state.MacalotonStateProvider;
 import macaloton.state.MacalotonStateSnapshot;
@@ -91,6 +92,7 @@ public class MacalotonRuntime {
     private final SafetyMonitor safetyMonitor = new SafetyMonitor();
     private final StateEventHistory stateEventHistory = new StateEventHistory();
     private final ShopNavigator shopNavigator;
+    private final OrdersNavigator ordersNavigator = new OrdersNavigator();
     private final AtomicBoolean disconnectInFlight = new AtomicBoolean(false);
     private final Map<String, Long> recentOutgoingReplies = new ConcurrentHashMap<>();
 
@@ -145,6 +147,10 @@ public class MacalotonRuntime {
         return shopNavigator;
     }
 
+    public OrdersNavigator getOrdersNavigator() {
+        return ordersNavigator;
+    }
+
     public MacalotonStateSnapshot captureStateSnapshot() {
         return MacalotonStateProvider.capture(this.mc, this.macaloton, this, this.stateEventHistory);
     }
@@ -158,6 +164,9 @@ public class MacalotonRuntime {
     }
 
     public MacalotonBotState resolveBotState() {
+        if (this.ordersNavigator != null && this.ordersNavigator.isActive()) {
+            return MacalotonBotState.ORDERS;
+        }
         if (this.shopNavigator != null && this.shopNavigator.isActive()) {
             return MacalotonBotState.MAINTENANCE;
         }
@@ -167,6 +176,7 @@ public class MacalotonRuntime {
         }
         String procName = active.map(p -> p.getClass().getSimpleName()).orElse("");
         return switch (procName) {
+            case "OrdersDepositProcess" -> MacalotonBotState.ORDERS;
             case "BreathRecoveryProcess" -> MacalotonBotState.BREATH;
             case "MineProcess" -> MacalotonBotState.MINING;
             case "BuilderProcess" -> MacalotonBotState.BUILDING;
@@ -196,6 +206,11 @@ public class MacalotonRuntime {
                     HookCircuitBreaker.global().runGuarded("MacalotonRuntime.shop", () -> {
                         if (shopNavigator != null) {
                             shopNavigator.tick(mc, macaloton, MacalotonRuntime.this);
+                        }
+                    });
+                    HookCircuitBreaker.global().runGuarded("MacalotonRuntime.orders", () -> {
+                        if (ordersNavigator != null) {
+                            ordersNavigator.tick(mc, macaloton, MacalotonRuntime.this);
                         }
                     });
                     HookCircuitBreaker.global().runGuarded("MacalotonRuntime.gui", () -> {
@@ -320,6 +335,9 @@ public class MacalotonRuntime {
             if (this.shopNavigator != null) {
                 this.shopNavigator.abortOnKillSwitch(this.mc);
             }
+            if (this.ordersNavigator != null) {
+                this.ordersNavigator.abortOnKillSwitch(this.mc);
+            }
             LocalPlayer player = this.mc.player;
             if (player != null && player.containerMenu != player.inventoryMenu) {
                 player.closeContainer();
@@ -370,6 +388,9 @@ public class MacalotonRuntime {
         this.llmRouter.bumpGeneration();
         if (this.shopNavigator != null) {
             this.shopNavigator.abortOnKillSwitch(this.mc);
+        }
+        if (this.ordersNavigator != null) {
+            this.ordersNavigator.abortOnKillSwitch(this.mc);
         }
         this.macaloton.getPathingBehavior().cancelEverything();
         this.macaloton.getInputOverrideHandler().clearAllKeys();

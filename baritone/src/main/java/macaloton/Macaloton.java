@@ -144,6 +144,7 @@ public class Macaloton implements IMacaloton {
             this.registerProcess(BackfillProcess::new);
             this.registerProcess(BreathRecoveryProcess::new);
             this.registerProcess(DropVerificationProcess::new);
+            this.registerProcess(OrdersDepositProcess::new);
         }
 
         this.worldProvider = new WorldProvider(this);

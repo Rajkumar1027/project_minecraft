@@ -32,6 +32,8 @@ import macaloton.config.MacalotonConfigManager;
 import macaloton.diagnostics.BuildMetadata;
 import macaloton.llm.LlmRouter;
 import macaloton.llm.ProviderHealth;
+import macaloton.orders.OrdersDepositStateMachine;
+import macaloton.orders.OrdersNavigator;
 import macaloton.safety.HookCircuitBreaker;
 import macaloton.safety.SafetyMonitor;
 import macaloton.shop.ShopNavigator;
@@ -58,7 +60,7 @@ import static macaloton.api.command.IMacalotonChatControl.FORCE_COMMAND_PREFIX;
 public class MacalotonCommand extends Command {
 
     public static final String ROOT_NAME = "macaloton";
-    private static final List<String> SUBCOMMANDS = Arrays.asList("help", "status", "safety", "reload", "gui", "shop", "version", "commands", "stop");
+    private static final List<String> SUBCOMMANDS = Arrays.asList("help", "status", "safety", "reload", "gui", "shop", "orders", "version", "commands", "stop");
 
     public MacalotonCommand(IMacaloton macaloton) {
         super(macaloton, ROOT_NAME);
@@ -122,6 +124,10 @@ public class MacalotonCommand extends Command {
                 args.requireMax(2);
                 handleShop(args);
                 break;
+            case "orders":
+                args.requireMax(1);
+                handleOrders(args);
+                break;
             case "version":
                 args.requireMax(0);
                 logVersion();
@@ -152,6 +158,7 @@ public class MacalotonCommand extends Command {
         logSubcommandLine(label, "reload", "Reload config/macaloton/config.json and secrets.json");
         logSubcommandLine(label, "gui", "Open Macaloton configuration and status screen");
         logSubcommandLine(label, "shop", "Inspect /shop status or run dryrun <item_id>");
+        logSubcommandLine(label, "orders", "Inspect /orders status or trigger one-shot run");
         logSubcommandLine(label, "version", "Show Macaloton and Minecraft target version");
         logSubcommandLine(label, "commands", "List all Macaloton/Macaloton commands");
         logSubcommandLine(label, "stop", "Cancel active pathing and processes");
@@ -305,6 +312,38 @@ public class MacalotonCommand extends Command {
             return;
         }
         throw new CommandInvalidTypeException(args.consumed(), "status or dryrun <item_id>");
+    }
+
+    private void handleOrders(IArgConsumer args) throws CommandException {
+        if (!(this.macaloton instanceof Macaloton impl)) {
+            logDirect("Macaloton orders navigator is unavailable on this IMacaloton instance.", ChatFormatting.RED);
+            return;
+        }
+        MacalotonRuntime runtime = impl.getMacalotonRuntime();
+        OrdersNavigator nav = runtime.getOrdersNavigator();
+        String action = args.hasAny() ? args.getString().toLowerCase(Locale.ROOT) : "status";
+        if ("status".equals(action)) {
+            MacalotonConfig cfg = runtime.getConfigManager().getConfig();
+            List<String> validTargets = OrdersDepositStateMachine.validateRuntimeTargetPlayers(cfg);
+            logDirect("Macaloton Orders: effective=" + cfg.isOrdersEffective()
+                    + " (automation=" + cfg.isAutomationEnabled() + ", orders.enabled=" + cfg.getOrders().isEnabled() + ")"
+                    + " | state=" + nav.getState()
+                    + " | targets=" + validTargets.size()
+                    + " | items=" + cfg.getOrders().getItems().size()
+                    + " | fullness=" + cfg.getOrders().getFullnessThreshold()
+                    + " | deposited=" + nav.getTotalStacksDepositedSession());
+            return;
+        }
+        if ("run".equals(action)) {
+            String err = nav.requestDeposit(Minecraft.getInstance(), impl, runtime);
+            if (err != null) {
+                logDirect("Orders run blocked: " + err, ChatFormatting.RED);
+            } else {
+                logDirect("Started one-shot /orders deposit cycle");
+            }
+            return;
+        }
+        throw new CommandInvalidTypeException(args.consumed(), "status or run");
     }
 
     private void handleSafety(IArgConsumer args) throws CommandException {
