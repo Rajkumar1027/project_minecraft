@@ -40,6 +40,7 @@ import macaloton.safety.CommandGuardrail;
 import macaloton.safety.HookCircuitBreaker;
 import macaloton.safety.SafetyMonitor;
 import macaloton.safety.SurvivalFailsafe;
+import macaloton.shop.ShopNavigator;
 import macaloton.state.MacalotonStateProvider;
 import macaloton.state.MacalotonStateSnapshot;
 import macaloton.state.StateEventHistory;
@@ -89,6 +90,7 @@ public class MacalotonRuntime {
     private final LlmRouter llmRouter;
     private final SafetyMonitor safetyMonitor = new SafetyMonitor();
     private final StateEventHistory stateEventHistory = new StateEventHistory();
+    private final ShopNavigator shopNavigator;
     private final AtomicBoolean disconnectInFlight = new AtomicBoolean(false);
     private final Map<String, Long> recentOutgoingReplies = new ConcurrentHashMap<>();
 
@@ -104,6 +106,7 @@ public class MacalotonRuntime {
         this.configManager.loadOrCreate();
         logConfigLoadDiagnostics();
         this.llmRouter = new LlmRouter(this.configManager);
+        this.shopNavigator = new ShopNavigator(gameDir);
     }
 
     public BuildMetadata.Info getBuildInfo() {
@@ -138,6 +141,10 @@ public class MacalotonRuntime {
         return stateEventHistory;
     }
 
+    public ShopNavigator getShopNavigator() {
+        return shopNavigator;
+    }
+
     public MacalotonStateSnapshot captureStateSnapshot() {
         return MacalotonStateProvider.capture(this.mc, this.macaloton, this, this.stateEventHistory);
     }
@@ -147,11 +154,13 @@ public class MacalotonRuntime {
     }
 
     public long getShopSpendTotal() {
-        // M4 wires live server shop spend tracking; default is 0 until enabled.
-        return 0L;
+        return this.shopNavigator == null ? 0L : this.shopNavigator.getSessionSpendTotal();
     }
 
     public MacalotonBotState resolveBotState() {
+        if (this.shopNavigator != null && this.shopNavigator.isActive()) {
+            return MacalotonBotState.MAINTENANCE;
+        }
         Optional<IMacalotonProcess> active = this.macaloton.getPathingControlManager().mostRecentInControl();
         if (active.isEmpty() && !this.macaloton.getPathingBehavior().isPathing()) {
             return MacalotonBotState.IDLE;
@@ -184,6 +193,11 @@ public class MacalotonRuntime {
             public void onTick(TickEvent event) {
                 if (event.getType() == TickEvent.Type.IN) {
                     evaluateSurvivalFailsafe();
+                    HookCircuitBreaker.global().runGuarded("MacalotonRuntime.shop", () -> {
+                        if (shopNavigator != null) {
+                            shopNavigator.tick(mc, macaloton, MacalotonRuntime.this);
+                        }
+                    });
                     HookCircuitBreaker.global().runGuarded("MacalotonRuntime.gui", () -> {
                         if (mc.player != null && mc.level != null && mc.gui != null && mc.gui.screen() == null) {
                             while (MacalotonKeybinds.consumeOpenGuiPress()) {
@@ -214,6 +228,9 @@ public class MacalotonRuntime {
         this.configManager.loadOrCreate();
         logConfigLoadDiagnostics();
         this.llmRouter.resetHealthForReload();
+        if (this.shopNavigator != null) {
+            this.shopNavigator.loadOrCreateConfig();
+        }
     }
 
     public String setSafetyEnabled(boolean enabled) {
@@ -300,6 +317,9 @@ public class MacalotonRuntime {
             HookCircuitBreaker.global().recordFailure("MacalotonRuntime.killSwitch", t);
         }
         try {
+            if (this.shopNavigator != null) {
+                this.shopNavigator.abortOnKillSwitch(this.mc);
+            }
             LocalPlayer player = this.mc.player;
             if (player != null && player.containerMenu != player.inventoryMenu) {
                 player.closeContainer();
@@ -348,6 +368,9 @@ public class MacalotonRuntime {
 
     private void performEmergencyDisconnect(String reason) {
         this.llmRouter.bumpGeneration();
+        if (this.shopNavigator != null) {
+            this.shopNavigator.abortOnKillSwitch(this.mc);
+        }
         this.macaloton.getPathingBehavior().cancelEverything();
         this.macaloton.getInputOverrideHandler().clearAllKeys();
         Helper.HELPER.logDirect("Macaloton safety disconnect: " + reason, ChatFormatting.RED);

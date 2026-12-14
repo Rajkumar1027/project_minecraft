@@ -57,9 +57,10 @@
 -keep class macaloton.launch.** { *; }
 -keep class macaloton.utils.accessor.** { *; }
 
-# Keep Macaloton config, state, GUI, and LLM DTOs
+# Keep Macaloton config, state, shop, GUI, and LLM DTOs
 -keep class macaloton.config.** { *; }
 -keep class macaloton.state.** { *; }
+-keep class macaloton.shop.** { *; }
 -keep class macaloton.gui.** { *; }
 -keep class macaloton.llm.dto.** { *; }
 

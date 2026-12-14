@@ -34,7 +34,9 @@ import macaloton.llm.LlmRouter;
 import macaloton.llm.ProviderHealth;
 import macaloton.safety.HookCircuitBreaker;
 import macaloton.safety.SafetyMonitor;
+import macaloton.shop.ShopNavigator;
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
@@ -56,7 +58,7 @@ import static macaloton.api.command.IMacalotonChatControl.FORCE_COMMAND_PREFIX;
 public class MacalotonCommand extends Command {
 
     public static final String ROOT_NAME = "macaloton";
-    private static final List<String> SUBCOMMANDS = Arrays.asList("help", "status", "safety", "reload", "gui", "version", "commands", "stop");
+    private static final List<String> SUBCOMMANDS = Arrays.asList("help", "status", "safety", "reload", "gui", "shop", "version", "commands", "stop");
 
     public MacalotonCommand(IMacaloton macaloton) {
         super(macaloton, ROOT_NAME);
@@ -116,6 +118,10 @@ public class MacalotonCommand extends Command {
                     logDirect("Macaloton GUI is unavailable on this IMacaloton instance.", ChatFormatting.RED);
                 }
                 break;
+            case "shop":
+                args.requireMax(2);
+                handleShop(args);
+                break;
             case "version":
                 args.requireMax(0);
                 logVersion();
@@ -145,6 +151,7 @@ public class MacalotonCommand extends Command {
         logSubcommandLine(label, "safety", "Show or toggle command guardrails & survival failsafes (on|off)");
         logSubcommandLine(label, "reload", "Reload config/macaloton/config.json and secrets.json");
         logSubcommandLine(label, "gui", "Open Macaloton configuration and status screen");
+        logSubcommandLine(label, "shop", "Inspect /shop status or run dryrun <item_id>");
         logSubcommandLine(label, "version", "Show Macaloton and Minecraft target version");
         logSubcommandLine(label, "commands", "List all Macaloton/Macaloton commands");
         logSubcommandLine(label, "stop", "Cancel active pathing and processes");
@@ -268,6 +275,36 @@ public class MacalotonCommand extends Command {
                 logDirect("    [" + rec.category() + "] " + rec.timestamp() + " - " + rec.reason());
             }
         }
+    }
+
+    private void handleShop(IArgConsumer args) throws CommandException {
+        if (!(this.macaloton instanceof Macaloton impl)) {
+            logDirect("Macaloton shop navigator is unavailable on this IMacaloton instance.", ChatFormatting.RED);
+            return;
+        }
+        MacalotonRuntime runtime = impl.getMacalotonRuntime();
+        ShopNavigator nav = runtime.getShopNavigator();
+        String action = args.hasAny() ? args.getString().toLowerCase(Locale.ROOT) : "status";
+        if ("status".equals(action)) {
+            MacalotonConfig cfg = runtime.getConfigManager().getConfig();
+            logDirect("Macaloton Shop: effective=" + cfg.isShopEffective()
+                    + " (automation=" + cfg.isAutomationEnabled() + ", shop.enabled=" + cfg.getShop().isEnabled() + ")"
+                    + " | state=" + nav.getState()
+                    + " | spend=" + nav.getSessionSpendTotal()
+                    + "/" + nav.getCatalogConfig().getMaxSpendPerRun());
+            return;
+        }
+        if ("dryrun".equals(action)) {
+            String itemId = args.hasAny() ? args.getString() : "minecraft:golden_apple";
+            String err = nav.requestPurchase(Minecraft.getInstance(), impl, runtime, itemId, true);
+            if (err != null) {
+                logDirect("Shop dry-run blocked: " + err, ChatFormatting.RED);
+            } else {
+                logDirect("Started /shop dry-run for " + itemId);
+            }
+            return;
+        }
+        throw new CommandInvalidTypeException(args.consumed(), "status or dryrun <item_id>");
     }
 
     private void handleSafety(IArgConsumer args) throws CommandException {
