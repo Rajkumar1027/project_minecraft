@@ -842,7 +842,23 @@ public final class Settings {
      * Water traversal is also costed at swim speed when this is on, unless depth strider makes walking the
      * bottom the faster option.
      */
-    public final Setting<Boolean> allowSwimming = new Setting<>(false);
+    public final Setting<Boolean> allowSwimming = new Setting<>(true);
+
+    /**
+     * Proactively surface to recover air when underwater air supply drops below {@link #breathReserveTicks}
+     * during an active task.
+     */
+    public final Setting<Boolean> breathManagement = new Setting<>(true);
+
+    /**
+     * Air ticks remaining at which underwater breath recovery pauses the active task and surfaces.
+     */
+    public final Setting<Integer> breathReserveTicks = new Setting<>(100);
+
+    /**
+     * Fraction of max air supply (0.0 - 1.0) required at the surface before resuming the paused task.
+     */
+    public final Setting<Double> breathResumeFraction = new Setting<>(0.9);
 
     /**
      * When GetToBlockProcess or MineProcess fails to calculate a path, instead of just giving up, mark the closest instance

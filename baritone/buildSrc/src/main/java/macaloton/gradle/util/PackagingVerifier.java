@@ -81,6 +81,8 @@ public final class PackagingVerifier {
             "macaloton/gui/MacalotonItemPickerScreen.class",
             "macaloton/gui/MacalotonItemPickerScreen$PickerItemEntry.class",
             "macaloton/gui/MacalotonItemPickerScreen$PickerLayoutMetrics.class",
+            "macaloton/process/BreathStateMachine.class",
+            "macaloton/process/BreathRecoveryProcess.class",
             "macaloton/llm/dto/ChatCompletionRequest.class",
             "macaloton/llm/dto/ChatCompletionRequest$Message.class",
             "macaloton/llm/LlmRouter.class",

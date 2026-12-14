@@ -146,6 +146,7 @@ public class MacalotonRuntime {
         }
         String procName = active.map(p -> p.getClass().getSimpleName()).orElse("");
         return switch (procName) {
+            case "BreathRecoveryProcess" -> MacalotonBotState.BREATH;
             case "MineProcess" -> MacalotonBotState.MINING;
             case "BuilderProcess" -> MacalotonBotState.BUILDING;
             case "InventoryPauserProcess" -> MacalotonBotState.MAINTENANCE;

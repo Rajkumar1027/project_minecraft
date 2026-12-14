@@ -25,6 +25,7 @@ import macaloton.api.pathing.path.IPathExecutor;
 import macaloton.api.utils.*;
 import macaloton.api.utils.input.Input;
 import macaloton.behavior.PathingBehavior;
+import macaloton.process.BreathStateMachine;
 import macaloton.utils.BlockStateInterface;
 import java.util.*;
 import net.minecraft.core.BlockPos;
@@ -115,6 +116,51 @@ public abstract class Movement implements IMovement, MovementHelper {
         return getValidPositions().contains(ctx.playerFeet()) || getValidPositions().contains(((PathingBehavior) macaloton.getPathingBehavior()).pathStart());
     }
 
+    public record SwimDecision(
+            boolean shouldSwim,
+            boolean forceSprint,
+            boolean forceJump,
+            boolean applyWaterlinePitch
+    ) {
+    }
+
+    public static SwimDecision evaluateSwimInputs(
+            boolean allowSwimming,
+            boolean allowSprint,
+            boolean inWater,
+            boolean underWater,
+            boolean isSwimming,
+            boolean onGround,
+            boolean prepping,
+            int foodLevel,
+            int airSupply,
+            int maxAirSupply,
+            int reserveTicks,
+            double playerY,
+            double destY,
+            MovementStatus status
+    ) {
+        if (!inWater) {
+            return new SwimDecision(false, false, false, false);
+        }
+        int effectiveReserve = BreathStateMachine.computeEffectiveReserve(maxAirSupply, reserveTicks);
+        boolean shouldSwim = allowSwimming
+                && allowSprint
+                && foodLevel > 6
+                && !prepping
+                && (!onGround
+                    ? (!underWater || airSupply >= effectiveReserve)
+                    : (underWater ? airSupply >= effectiveReserve : (isSwimming || airSupply >= maxAirSupply)));
+
+        if (shouldSwim) {
+            boolean runningSwim = status == MovementStatus.RUNNING && isSwimming;
+            boolean holdJump = runningSwim || (!isSwimming && onGround && playerY < destY + 0.6) || (isSwimming && onGround);
+            return new SwimDecision(true, true, holdJump, runningSwim);
+        }
+        boolean bobJump = playerY < destY + 0.6 || underWater;
+        return new SwimDecision(false, false, bobJump, false);
+    }
+
     /**
      * Handles the execution of the latest Movement
      * State, and offers a Status to the calling class.
@@ -126,30 +172,38 @@ public abstract class Movement implements IMovement, MovementHelper {
         ctx.player().getAbilities().flying = false;
         currentState = updateState(currentState);
         if (MovementHelper.isLiquid(ctx, ctx.playerFeet()) || ctx.player().isInWater()) {
-            if (shouldSwim()) {
-                // sprint is what enters and keeps the swim state. vanilla only STARTS sprinting from
-                // the key while on the ground or eye-underwater, and actively cancels it at the water
-                // surface (which is exactly where we used to bob), so arm the flag ourselves.
-                // MixinEntity.allowSwimStart then latches the swim state this same tick instead of
-                // waiting for gravity to pull the eye under
+            SwimDecision swim = evaluateSwimInputs(
+                    Macaloton.settings().allowSwimming.value,
+                    Macaloton.settings().allowSprint.value,
+                    ctx.player().isInWater(),
+                    ctx.player().isUnderWater(),
+                    ctx.player().isSwimming(),
+                    ctx.player().onGround(),
+                    currentState.getStatus() == MovementStatus.PREPPING,
+                    ctx.player().getFoodData().getFoodLevel(),
+                    ctx.player().getAirSupply(),
+                    ctx.player().getMaxAirSupply(),
+                    Macaloton.settings().breathReserveTicks.value,
+                    ctx.player().position().y,
+                    dest.y,
+                    currentState.getStatus()
+            );
+            if (swim.shouldSwim()) {
                 currentState.setInput(Input.SPRINT, true);
                 ctx.player().setSprinting(true);
-                if (currentState.getStatus() == MovementStatus.RUNNING && ctx.player().isSwimming() && !ctx.player().onGround()) {
+                if (swim.applyWaterlinePitch()) {
                     holdWaterline();
                     preTurnIntoTheBend();
-                } else if (!ctx.player().isSwimming() && ctx.player().onGround() && ctx.player().position().y < dest.y + 0.6) {
-                    // swim state hasn't latched yet and we're on the bottom: the old bob, for one tick
+                }
+                if (swim.forceJump()) {
                     currentState.setInput(Input.JUMP, true);
                 }
             } else {
                 if (Macaloton.settings().allowSwimming.value && ctx.player().isSwimming()) {
-                    // standing up to breathe (see shouldSwim). sprintInWater is on by default and traverse
-                    // requests sprint every tick, which would keep us crawling along the bottom with our
-                    // head under, so drop it explicitly
                     currentState.setInput(Input.SPRINT, false);
                     ctx.player().setSprinting(false);
                 }
-                if (ctx.player().position().y < dest.y + 0.6) {
+                if (swim.forceJump()) {
                     currentState.setInput(Input.JUMP, true);
                 }
             }
@@ -227,32 +281,22 @@ public abstract class Movement implements IMovement, MovementHelper {
      * we're actually in water, sprinting is allowed, and we have the hunger to sprint
      */
     private boolean shouldSwim() {
-        if (!Macaloton.settings().allowSwimming.value
-                || !ctx.player().isInWater()
-                || !Macaloton.settings().allowSprint.value
-                || ctx.player().getFoodData().getFoodLevel() <= 6) {
-            return false;
-        }
-        if (currentState.getStatus() == MovementStatus.PREPPING) {
-            // something's in the way and prepared() is mining it. the swim pose is the worst place to do
-            // that from: vanilla mines 5x slower off the ground and 5x slower again with the eye under,
-            // and prepared() owns the pitch to aim at the block so holdWaterline can't keep the eye out.
-            // stand up instead: eye out bobbing at the surface, full speed on the bottom of the shallows
-            return false;
-        }
-        if (!ctx.player().onGround()) {
-            // floating: holdWaterline keeps the eye out, so air is never a problem out here
-            return true;
-        }
-        // shallow water: the swim pose crawls along the bottom with the eye under, so air is a clock.
-        // crawl until it runs low, then stand up (which is what surfaces us here, pitch can't) and stay
-        // standing until it's actually full, otherwise we'd get one tick of air and go right back under.
-        // a swimmer just brushing the bottom at the shore keeps swimming, its eye is already out
-        int air = ctx.player().getAirSupply();
-        if (ctx.player().isUnderWater()) {
-            return air >= SURFACE_AT_AIR;
-        }
-        return ctx.player().isSwimming() || air >= ctx.player().getMaxAirSupply();
+        return evaluateSwimInputs(
+                Macaloton.settings().allowSwimming.value,
+                Macaloton.settings().allowSprint.value,
+                ctx.player().isInWater(),
+                ctx.player().isUnderWater(),
+                ctx.player().isSwimming(),
+                ctx.player().onGround(),
+                currentState.getStatus() == MovementStatus.PREPPING,
+                ctx.player().getFoodData().getFoodLevel(),
+                ctx.player().getAirSupply(),
+                ctx.player().getMaxAirSupply(),
+                Macaloton.settings().breathReserveTicks.value,
+                ctx.player().position().y,
+                dest.y,
+                currentState.getStatus()
+        ).shouldSwim();
     }
 
     /**
@@ -270,6 +314,9 @@ public abstract class Movement implements IMovement, MovementHelper {
         double surfaceY = feetY + ctx.player().getFluidHeight(FluidTags.WATER);
         // the waterline, unless the movement is taking us higher (climbing out onto land)
         double targetY = Math.max(surfaceY - WATERLINE_DEPTH, dest.y + DEST_CLEARANCE);
+        if (ctx.player().isUnderWater() && dest.y >= Math.floor(feetY)) {
+            targetY = Math.max(targetY, feetY + 1.1);
+        }
         double wanted = WATERLINE_GAIN * (targetY - feetY) - WATERLINE_DAMPING * ctx.player().getDeltaMovement().y;
         float pitch = pitchForSwimVelocity(wanted);
         if (pitch == ctx.playerRotations().getPitch()) {

@@ -142,6 +142,7 @@ public class Macaloton implements IMacaloton {
             this.inventoryPauserProcess  = this.registerProcess(InventoryPauserProcess::new);
             this.elytraProcess           = this.registerProcess(ElytraProcess::create);
             this.registerProcess(BackfillProcess::new);
+            this.registerProcess(BreathRecoveryProcess::new);
         }
 
         this.worldProvider = new WorldProvider(this);

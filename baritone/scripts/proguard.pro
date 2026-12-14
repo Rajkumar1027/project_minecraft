@@ -68,6 +68,8 @@
 -keepnames class macaloton.safety.** { <methods>; }
 -keepnames class macaloton.diagnostics.** { <methods>; }
 -keepnames class macaloton.whisper.** { <methods>; }
+-keepnames class macaloton.process.BreathRecoveryProcess { <methods>; }
+-keepnames class macaloton.process.BreathStateMachine { <methods>; }
 
 # Keep optional-mod schematic bridge classes and methods
 -keep class macaloton.utils.schematic.schematica.** { *; }
