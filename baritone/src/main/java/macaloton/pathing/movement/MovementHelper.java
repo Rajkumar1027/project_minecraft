@@ -762,6 +762,9 @@ public interface MovementHelper extends ActionCosts, Helper {
      * @return Whether or not the block is water
      */
     static boolean isSubmergedPlant(BlockState state) {
+        if (state == null) {
+            return false;
+        }
         Block block = state.getBlock();
         return block == Blocks.KELP
                 || block == Blocks.KELP_PLANT

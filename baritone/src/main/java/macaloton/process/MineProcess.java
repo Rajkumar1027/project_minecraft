@@ -80,6 +80,9 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
 
     @Override
     public PathingCommand onTick(boolean calcFailed, boolean isSafeToCancel) {
+        if (ctx.player() == null || ctx.world() == null) {
+            return null;
+        }
         if (desiredQuantity > 0) {
             int curr = ctx.player().getInventory().getNonEquipmentItems().stream()
                     .filter(stack -> filter.has(stack))
@@ -244,6 +247,9 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
     }
 
     private void rescan(List<BlockPos> already, CalculationContext context) {
+        if (context == null || ctx.world() == null || ctx.player() == null) {
+            return;
+        }
         BlockOptionalMetaLookup filter = filterFilter();
         if (filter == null) {
             return;
@@ -257,7 +263,7 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
         if (locs.isEmpty() && !Macaloton.settings().exploreForBlocks.value) {
             this.emptyRescanCount++;
             if (this.emptyRescanCount >= 3 && already.isEmpty()) {
-                knownOreLocations = Collections.emptyList();
+                knownOreLocations = new ArrayList<>();
                 return;
             }
         } else {
@@ -375,17 +381,18 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
     }
 
     public List<BlockPos> droppedItemsScan() {
-        if (!Macaloton.settings().mineScanDroppedItems.value) {
+        if (!Macaloton.settings().mineScanDroppedItems.value || !(ctx.world() instanceof ClientLevel clientLevel)) {
             return Collections.emptyList();
         }
         List<BlockPos> ret = new ArrayList<>();
-        for (Entity entity : ((ClientLevel) ctx.world()).entitiesForRendering()) {
-            if (entity instanceof ItemEntity) {
-                ItemEntity ei = (ItemEntity) entity;
-                if (filter.has(ei.getItem())) {
+        try {
+            for (Entity entity : clientLevel.entitiesForRendering()) {
+                if (entity instanceof ItemEntity ei && filter != null && filter.has(ei.getItem())) {
                     ret.add(entity.blockPosition());
                 }
             }
+        } catch (Throwable ignored) {
+            // Concurrent entity list mutation from background rescan
         }
         ret.addAll(anticipatedDrops.keySet());
         return ret;
@@ -476,9 +483,12 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
             }
             return false;
         });
+        boolean resolveKelp = hasKelpTarget(filter) && ctx.bsi != null;
         List<BlockPos> locs = locs2
                 .stream()
-                .map(pos -> resolveKelpBase(ctx.bsi, pos))
+                .map(pos -> resolveKelp && ctx.bsi.worldContainsLoadedChunk(pos.getX(), pos.getZ())
+                        ? resolveKelpBase(ctx.bsi, pos)
+                        : pos)
                 .distinct()
 
                 // remove any that are within loaded chunks that aren't actually what we want
@@ -544,8 +554,23 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
         mine(quantity, new BlockOptionalMetaLookup(blocks));
     }
 
+    private static boolean hasKelpTarget(BlockOptionalMetaLookup filter) {
+        if (filter == null || filter.blocks() == null) {
+            return false;
+        }
+        for (BlockOptionalMeta bom : filter.blocks()) {
+            if (bom != null && (bom.getBlock() == Blocks.KELP || bom.getBlock() == Blocks.KELP_PLANT)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static BlockPos resolveKelpBase(BlockStateInterface bsi, BlockPos pos) {
         if (bsi == null || pos == null) {
+            return pos;
+        }
+        if (!bsi.worldContainsLoadedChunk(pos.getX(), pos.getZ())) {
             return pos;
         }
         Block block = bsi.get0(pos).getBlock();
@@ -553,7 +578,7 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
             return pos;
         }
         BlockPos cursor = pos;
-        while (cursor.getY() > -64) {
+        while (cursor.getY() > bsi.minY) {
             Block below = bsi.get0(cursor.getX(), cursor.getY() - 1, cursor.getZ()).getBlock();
             if (below == Blocks.KELP_PLANT || below == Blocks.KELP) {
                 cursor = cursor.below();
@@ -565,12 +590,15 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
     }
 
     public static BlockOptionalMetaLookup expandFilterForKelp(BlockOptionalMetaLookup filter) {
-        if (filter == null) {
-            return null;
+        if (filter == null || filter.blocks() == null || filter.blocks().isEmpty()) {
+            return filter;
         }
         boolean hasKelp = false;
         boolean hasKelpPlant = false;
         for (BlockOptionalMeta bom : filter.blocks()) {
+            if (bom == null) {
+                continue;
+            }
             if (bom.getBlock() == Blocks.KELP) {
                 hasKelp = true;
             } else if (bom.getBlock() == Blocks.KELP_PLANT) {

@@ -78,6 +78,8 @@
 -keepnames class macaloton.process.OrdersDepositProcess { <methods>; }
 -keepnames class macaloton.process.MaintenanceProcess { <methods>; }
 -keepnames class macaloton.process.MaintenancePlanner { <methods>; }
+-keepnames class macaloton.process.MineProcess { <methods>; }
+-keepnames class macaloton.pathing.movement.MovementHelper { <methods>; }
 -keepnames class macaloton.pathing.movement.DiveMiningHelper { <methods>; }
 
 # Keep optional-mod schematic bridge classes and methods
