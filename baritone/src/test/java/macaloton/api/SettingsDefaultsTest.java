@@ -63,6 +63,12 @@ public class SettingsDefaultsTest {
         assertTrue(settings.universalDropVerification.defaultValue);
         assertEquals(Integer.valueOf(60), settings.dropPickupTimeoutTicks.defaultValue);
         assertEquals(8.0d, settings.dropScanRadius.defaultValue, 1e-6);
+
+        assertTrue(settings.autoEatEnabled.defaultValue);
+        assertEquals(Integer.valueOf(14), settings.eatHungerThreshold.defaultValue);
+        assertTrue(settings.mendingRepairEnabled.defaultValue);
+        assertEquals(0.25d, settings.mendingMinDurabilityFraction.defaultValue, 1e-6);
+        assertEquals(0.85d, settings.mendingResumeFraction.defaultValue, 1e-6);
     }
 
     @Test

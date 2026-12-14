@@ -1,0 +1,109 @@
+/*
+ * This file is part of Baritone.
+ *
+ * Baritone is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * Baritone is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with Baritone.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package macaloton.process;
+
+import macaloton.state.MacalotonStateSnapshot;
+import org.junit.Test;
+
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+
+public class MaintenancePlannerTest {
+
+    @Test
+    public void selectsHighestNutritionSafeFoodAndExcludesPoisonousFoods() {
+        List<MaintenancePlanner.FoodSlotCandidate> slots = List.of(
+                new MaintenancePlanner.FoodSlotCandidate(0, "minecraft:rotten_flesh", 4, 0.8f, true),
+                new MaintenancePlanner.FoodSlotCandidate(1, "minecraft:spider_eye", 2, 3.2f, true),
+                new MaintenancePlanner.FoodSlotCandidate(2, "minecraft:pufferfish", 1, 0.2f, true),
+                new MaintenancePlanner.FoodSlotCandidate(3, "minecraft:poisonous_potato", 2, 1.2f, true),
+                new MaintenancePlanner.FoodSlotCandidate(4, "minecraft:chorus_fruit", 4, 2.4f, true),
+                new MaintenancePlanner.FoodSlotCandidate(5, "minecraft:bread", 5, 6.0f, true),
+                new MaintenancePlanner.FoodSlotCandidate(12, "minecraft:cooked_beef", 8, 12.8f, true)
+        );
+
+        MaintenancePlanner.FoodSlotCandidate chosen = MaintenancePlanner.selectBestFoodSlot(slots, false);
+        assertNotNull(chosen);
+        assertEquals("minecraft:cooked_beef", chosen.itemId());
+        assertEquals(12, chosen.slotIndex());
+
+        // Only unsafe foods in inventory with allowUnsafeFallback=false -> returns null
+        List<MaintenancePlanner.FoodSlotCandidate> unsafeOnly = List.of(
+                new MaintenancePlanner.FoodSlotCandidate(0, "minecraft:rotten_flesh", 4, 0.8f, true),
+                new MaintenancePlanner.FoodSlotCandidate(1, "minecraft:pufferfish", 1, 0.2f, true)
+        );
+        assertNull(MaintenancePlanner.selectBestFoodSlot(unsafeOnly, false));
+    }
+
+    @Test
+    public void detectsMendingDurabilityThresholdsAndResumeHysteresis() {
+        List<MacalotonStateSnapshot.ToolDurabilitySummary> tools = List.of(
+                new MacalotonStateSnapshot.ToolDurabilitySummary(
+                        "mainhand", "minecraft:netherite_pickaxe", 1600, 2000, 400, 0.20, true),
+                new MacalotonStateSnapshot.ToolDurabilitySummary(
+                        "chest", "minecraft:diamond_chestplate", 400, 528, 128, 0.24, false) // non-Mending ignored
+        );
+
+        // Below 0.25 -> triggers repair for Mending pickaxe
+        MacalotonStateSnapshot.ToolDurabilitySummary start =
+                MaintenancePlanner.findDamagedMendingTool(tools, 0.25, 0.85, false);
+        assertNotNull(start);
+        assertEquals("mainhand", start.slotName());
+
+        // Partially repaired to 0.50 (above 0.25, below 0.85): continues repairing while active
+        List<MacalotonStateSnapshot.ToolDurabilitySummary> midRepair = List.of(
+                new MacalotonStateSnapshot.ToolDurabilitySummary(
+                        "mainhand", "minecraft:netherite_pickaxe", 1000, 2000, 1000, 0.50, true)
+        );
+        assertNotNull(MaintenancePlanner.findDamagedMendingTool(midRepair, 0.25, 0.85, true));
+        assertNull(MaintenancePlanner.findDamagedMendingTool(midRepair, 0.25, 0.85, false));
+
+        // Repaired to >= 0.85 -> completes repair and resumes task
+        List<MacalotonStateSnapshot.ToolDurabilitySummary> repaired = List.of(
+                new MacalotonStateSnapshot.ToolDurabilitySummary(
+                        "mainhand", "minecraft:netherite_pickaxe", 200, 2000, 1800, 0.90, true)
+        );
+        assertNull(MaintenancePlanner.findDamagedMendingTool(repaired, 0.25, 0.85, true));
+    }
+
+    @Test
+    public void respectsIdleNonInterferenceSafetyPreemptionAndPriorityOrder() {
+        // Idle manual play -> IDLE even with low food and damaged Mending tool
+        assertEquals(MaintenancePlanner.Mode.IDLE, MaintenancePlanner.evaluateMode(
+                new MaintenancePlanner.MaintenanceSnapshot(false, true, true, 6, 14, true, true, true, true, true, false)));
+
+        // Unsafe (breath/lava/hostile) -> IDLE immediately
+        assertEquals(MaintenancePlanner.Mode.IDLE, MaintenancePlanner.evaluateMode(
+                new MaintenancePlanner.MaintenanceSnapshot(true, false, true, 6, 14, true, true, true, true, true, false)));
+
+        // Active & safe with low food -> EATING takes priority over repair
+        assertEquals(MaintenancePlanner.Mode.EATING, MaintenancePlanner.evaluateMode(
+                new MaintenancePlanner.MaintenanceSnapshot(true, true, true, 14, 14, true, true, true, true, true, false)));
+
+        // Full food + damaged Mending + XP bottle -> REPAIRING_XP_BOTTLE
+        assertEquals(MaintenancePlanner.Mode.REPAIRING_XP_BOTTLE, MaintenancePlanner.evaluateMode(
+                new MaintenancePlanner.MaintenanceSnapshot(true, true, true, 20, 14, true, true, true, true, true, false)));
+
+        // Full food + damaged Mending + no bottle + nearby orb -> REPAIRING_XP_ORB
+        assertEquals(MaintenancePlanner.Mode.REPAIRING_XP_ORB, MaintenancePlanner.evaluateMode(
+                new MaintenancePlanner.MaintenanceSnapshot(true, true, true, 20, 14, true, true, true, false, true, false)));
+    }
+}

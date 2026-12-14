@@ -96,6 +96,7 @@ public class Macaloton implements IMacaloton {
     private final ExploreProcess exploreProcess;
     private final FarmProcess farmProcess;
     private final InventoryPauserProcess inventoryPauserProcess;
+    private final MaintenanceProcess maintenanceProcess;
     private final IElytraProcess elytraProcess;
 
     private final PathingControlManager pathingControlManager;
@@ -145,6 +146,7 @@ public class Macaloton implements IMacaloton {
             this.registerProcess(BreathRecoveryProcess::new);
             this.registerProcess(DropVerificationProcess::new);
             this.registerProcess(OrdersDepositProcess::new);
+            this.maintenanceProcess = this.registerProcess(MaintenanceProcess::new);
         }
 
         this.worldProvider = new WorldProvider(this);
@@ -231,6 +233,10 @@ public class Macaloton implements IMacaloton {
 
     public InventoryPauserProcess getInventoryPauserProcess() {
         return this.inventoryPauserProcess;
+    }
+
+    public MaintenanceProcess getMaintenanceProcess() {
+        return this.maintenanceProcess;
     }
 
     @Override

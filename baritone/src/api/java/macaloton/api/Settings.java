@@ -1226,6 +1226,31 @@ public final class Settings {
     public final Setting<Double> dropScanRadius = new Setting<>(8.0);
 
     /**
+     * Automatically eat safe food from inventory when hunger drops to or below {@link #eatHungerThreshold} during an active task.
+     */
+    public final Setting<Boolean> autoEatEnabled = new Setting<>(true);
+
+    /**
+     * Hunger level (0-20) at or below which auto-eating pauses the active task to eat safe food.
+     */
+    public final Setting<Integer> eatHungerThreshold = new Setting<>(14);
+
+    /**
+     * Automatically repair damaged Mending tools/armor using available XP bottles or nearby XP orbs during an active task.
+     */
+    public final Setting<Boolean> mendingRepairEnabled = new Setting<>(true);
+
+    /**
+     * Minimum remaining durability fraction (0.0-1.0) triggering Mending auto-repair.
+     */
+    public final Setting<Double> mendingMinDurabilityFraction = new Setting<>(0.25);
+
+    /**
+     * Target remaining durability fraction (0.0-1.0) at which Mending auto-repair finishes and resumes the task.
+     */
+    public final Setting<Double> mendingResumeFraction = new Setting<>(0.85);
+
+    /**
      * While mining, should it also consider dropped items of the correct type as if they were broken with silk touch as a pathing destination.
      */
     public final Setting<Boolean> mineDropsConsiderSilkTouch = new Setting<>(true);

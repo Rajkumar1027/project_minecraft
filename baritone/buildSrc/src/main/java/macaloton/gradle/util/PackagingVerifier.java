@@ -95,6 +95,8 @@ public final class PackagingVerifier {
             "macaloton/orders/OrdersDepositStateMachine.class",
             "macaloton/orders/OrdersNavigator.class",
             "macaloton/process/OrdersDepositProcess.class",
+            "macaloton/process/MaintenancePlanner.class",
+            "macaloton/process/MaintenanceProcess.class",
             "macaloton/pathing/movement/DiveMiningHelper.class",
             "macaloton/llm/dto/ChatCompletionRequest.class",
             "macaloton/llm/dto/ChatCompletionRequest$Message.class",

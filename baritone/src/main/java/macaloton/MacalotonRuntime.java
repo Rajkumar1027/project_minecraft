@@ -180,7 +180,7 @@ public class MacalotonRuntime {
             case "BreathRecoveryProcess" -> MacalotonBotState.BREATH;
             case "MineProcess" -> MacalotonBotState.MINING;
             case "BuilderProcess" -> MacalotonBotState.BUILDING;
-            case "InventoryPauserProcess" -> MacalotonBotState.MAINTENANCE;
+            case "MaintenanceProcess", "InventoryPauserProcess" -> MacalotonBotState.MAINTENANCE;
             case "BackfillProcess" -> MacalotonBotState.SURVIVAL;
             default -> MacalotonBotState.DELIVERING;
         };
@@ -338,6 +338,9 @@ public class MacalotonRuntime {
             if (this.ordersNavigator != null) {
                 this.ordersNavigator.abortOnKillSwitch(this.mc);
             }
+            if (this.macaloton.getMaintenanceProcess() != null) {
+                this.macaloton.getMaintenanceProcess().restoreDisplacedState();
+            }
             LocalPlayer player = this.mc.player;
             if (player != null && player.containerMenu != player.inventoryMenu) {
                 player.closeContainer();
@@ -391,6 +394,9 @@ public class MacalotonRuntime {
         }
         if (this.ordersNavigator != null) {
             this.ordersNavigator.abortOnKillSwitch(this.mc);
+        }
+        if (this.macaloton.getMaintenanceProcess() != null) {
+            this.macaloton.getMaintenanceProcess().restoreDisplacedState();
         }
         this.macaloton.getPathingBehavior().cancelEverything();
         this.macaloton.getInputOverrideHandler().clearAllKeys();
