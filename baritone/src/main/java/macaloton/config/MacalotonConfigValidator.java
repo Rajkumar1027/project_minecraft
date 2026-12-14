@@ -184,6 +184,24 @@ public final class MacalotonConfigValidator {
         return clean;
     }
 
+    /**
+     * Appends a single item ID to a comma-separated Orders item list without duplicates.
+     */
+    public static String appendUniqueItemId(String existingCsv, String rawItemId) {
+        if (rawItemId == null || rawItemId.isBlank()) {
+            throw new IllegalArgumentException("Item ID cannot be blank");
+        }
+        String normalizedNew = rawItemId.trim().toLowerCase(Locale.ROOT);
+        if (!isValidItemId(normalizedNew)) {
+            throw new IllegalArgumentException("Invalid item ID '" + rawItemId.trim() + "'");
+        }
+        List<String> existing = normalizeAndValidateItemIds(parseCommaSeparatedTokens(existingCsv));
+        if (!existing.contains(normalizedNew)) {
+            existing.add(normalizedNew);
+        }
+        return String.join(", ", existing);
+    }
+
     public static ValidationResult validateForSave(MacalotonConfig draft) {
         if (draft == null) {
             return ValidationResult.fail("Configuration cannot be null");

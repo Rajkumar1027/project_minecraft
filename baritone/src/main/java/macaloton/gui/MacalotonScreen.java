@@ -23,16 +23,21 @@ import macaloton.config.MacalotonConfigManager;
 import macaloton.config.MacalotonConfigValidator;
 import macaloton.llm.ProviderHealth;
 import macaloton.safety.HookCircuitBreaker;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -500,23 +505,53 @@ public class MacalotonScreen extends Screen {
         this.ordersFullnessBox.setValue(this.ordersFullnessText == null ? "" : this.ordersFullnessText);
         addRenderableWidget(this.ordersFullnessBox);
 
-        int itemsLabelW = 70;
-        this.ordersItemsBox = new EditBox(this.font, leftX + itemsLabelW, top + 22, innerW - itemsLabelW, 18, Component.literal("Orders Items"));
+        int itemsLabelW = 60;
+        int searchBtnW = 80;
+        int heldBtnW = 38;
+        int itemsBoxW = Math.max(70, innerW - itemsLabelW - searchBtnW - heldBtnW - 8);
+        this.ordersItemsBox = new EditBox(this.font, leftX + itemsLabelW, top + 22, itemsBoxW, 18, Component.literal("Orders Items"));
         this.ordersItemsBox.setMaxLength(512);
-        this.ordersItemsBox.setHint(Component.literal("e.g. minecraft:oak_log, minecraft:cobblestone"));
+        this.ordersItemsBox.setHint(Component.literal("e.g. minecraft:oak_log"));
         this.ordersItemsBox.setValue(this.ordersItemsText == null ? "" : this.ordersItemsText);
         addRenderableWidget(this.ordersItemsBox);
 
+        int searchBtnX = leftX + itemsLabelW + itemsBoxW + 4;
+        addRenderableWidget(Button.builder(Component.literal("Search Items..."), b -> openItemPicker())
+                .bounds(searchBtnX, top + 22, searchBtnW, 18)
+                .build());
+
+        addRenderableWidget(Button.builder(Component.literal("Held"), b -> addHeldItemToOrders())
+                .bounds(searchBtnX + searchBtnW + 4, top + 22, heldBtnW, 18)
+                .build());
+
+        // Quick-add buttons for allowlisted owners not yet added to orders.targetPlayers
+        int quickX = leftX + 74;
+        int quickEnd = this.layout.panelLeft() + this.layout.panelWidth() - 14;
+        for (String owner : this.draft.getOwnerUsernames()) {
+            if (isInTargetPlayersIgnoreCase(owner)) {
+                continue;
+            }
+            String btnLabel = "+ " + owner;
+            int btnW = Math.min(84, this.font.width(btnLabel) + 10);
+            if (quickX + btnW > quickEnd) {
+                break;
+            }
+            addRenderableWidget(Button.builder(Component.literal(btnLabel), b -> addOrderTarget(owner))
+                    .bounds(quickX, top + 41, btnW, 13)
+                    .build());
+            quickX += btnW + 4;
+        }
+
         int addBtnW = 86;
         int targetBoxW = innerW - addBtnW - 6;
-        this.targetAddBox = new EditBox(this.font, leftX, top + 54, targetBoxW, 18, Component.literal("Add Target Player"));
+        this.targetAddBox = new EditBox(this.font, leftX, top + 56, targetBoxW, 18, Component.literal("Add Target Player"));
         this.targetAddBox.setMaxLength(16);
         this.targetAddBox.setHint(Component.literal("Owner username (e.g. SHIFT)"));
         this.targetAddBox.setValue(this.ordersTargetInputText == null ? "" : this.ordersTargetInputText);
         addRenderableWidget(this.targetAddBox);
 
         addRenderableWidget(Button.builder(Component.literal("Add Target"), b -> addOrderTargetFromBox())
-                .bounds(leftX + targetBoxW + 6, top + 54, addBtnW, 18)
+                .bounds(leftX + targetBoxW + 6, top + 56, addBtnW, 18)
                 .build());
 
         int perPage = this.layout.targetsPerPage();
@@ -547,15 +582,75 @@ public class MacalotonScreen extends Screen {
         });
     }
 
+    private boolean isInTargetPlayersIgnoreCase(String candidate) {
+        for (String existing : this.draft.getOrders().getTargetPlayers()) {
+            if (existing != null && existing.equalsIgnoreCase(candidate)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void openItemPicker() {
+        captureCurrentTabInputs();
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.gui != null) {
+            mc.gui.setScreen(new MacalotonItemPickerScreen(this, this::onOrderItemPicked));
+        }
+    }
+
+    private void addHeldItemToOrders() {
+        captureCurrentTabInputs();
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null) {
+            setStatus("Held item unavailable (not in-world)", true);
+            return;
+        }
+        ItemStack held = mc.player.getMainHandItem();
+        if (held == null || held.isEmpty() || held.getItem() == Items.AIR) {
+            setStatus("Main hand is empty; hold an item first", true);
+            return;
+        }
+        Identifier key = BuiltInRegistries.ITEM.getKey(held.getItem());
+        if (key == null || "minecraft:air".equals(key.toString())) {
+            setStatus("Main hand item has no registry ID", true);
+            return;
+        }
+        onOrderItemPicked(key.toString());
+        init();
+    }
+
+    private void onOrderItemPicked(String registryId) {
+        try {
+            String updated = MacalotonConfigValidator.appendUniqueItemId(this.ordersItemsText, registryId);
+            boolean unchanged = updated.equals(this.ordersItemsText);
+            this.ordersItemsText = updated;
+            if (this.ordersItemsBox != null) {
+                this.ordersItemsBox.setValue(updated);
+            }
+            setStatus(unchanged
+                    ? "Item '" + registryId + "' is already in Orders items"
+                    : "Added '" + registryId + "' to Orders items (click Save to persist)", false);
+        } catch (IllegalArgumentException ex) {
+            setStatus(ex.getMessage(), true);
+        }
+    }
+
     private void addOrderTargetFromBox() {
         captureCurrentTabInputs();
-        String candidate = this.ordersTargetInputText == null ? "" : this.ordersTargetInputText.trim();
+        addOrderTarget(this.ordersTargetInputText);
+    }
+
+    private void addOrderTarget(String rawCandidate) {
+        String candidate = rawCandidate == null ? "" : rawCandidate.trim();
         try {
             List<String> next = new ArrayList<>(this.draft.getOrders().getTargetPlayers());
             next.add(candidate);
             List<String> validated = MacalotonConfigValidator.validateOrdersTargetPlayers(next, this.draft.getOwnerUsernames());
             this.draft.getOrders().setTargetPlayers(validated);
-            this.ordersTargetInputText = "";
+            if (candidate.equals(this.ordersTargetInputText == null ? "" : this.ordersTargetInputText.trim())) {
+                this.ordersTargetInputText = "";
+            }
             setStatus("Added orders target '" + candidate + "' to draft", false);
             init();
         } catch (IllegalArgumentException ex) {
@@ -797,7 +892,7 @@ public class MacalotonScreen extends Screen {
         int fullnessLabelX = this.layout.panelLeft() + this.layout.panelWidth() - 14 - 68 - this.font.width("Fullness:") - 4;
         graphics.text(this.font, "Fullness:", fullnessLabelX, top + 5, COLOR_TEXT_PRIMARY);
         graphics.text(this.font, "Items (IDs):", leftX, top + 27, COLOR_TEXT_PRIMARY);
-        graphics.text(this.font, "Target Player (must be in Owners):", leftX, top + 43, COLOR_TEXT_PRIMARY);
+        graphics.text(this.font, "Target Player:", leftX, top + 43, COLOR_TEXT_PRIMARY);
 
         List<String> targets = this.draft.getOrders().getTargetPlayers();
         if (targets.isEmpty()) {
