@@ -61,6 +61,14 @@ public class WhisperParserTest {
         assertNotNull(fromParenColon);
         assertEquals("SHIFT", fromParenColon.sender());
         assertEquals("mine oak_log 8", fromParenColon.message());
+
+        WhisperParser.IncomingWhisper fromParenFormattedStop = WhisperParser.parseSystemWhisper(
+                "\u00A7d(From \u00A7bSHIFT\u00A7d)\u00A7r \u00A7fmacaloton stop",
+                "Bot"
+        );
+        assertNotNull(fromParenFormattedStop);
+        assertEquals("SHIFT", fromParenFormattedStop.sender());
+        assertEquals("macaloton stop", fromParenFormattedStop.message());
     }
 
     @Test

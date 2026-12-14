@@ -31,8 +31,8 @@ public final class WhisperParser {
     private static final Pattern VANILLA_WHISPER = Pattern.compile("^([A-Za-z0-9_]{1,16}) whispers to you: (.+)$");
     private static final Pattern BRACKET_ARROW = Pattern.compile("^\\[([A-Za-z0-9_]{1,16}) -> ([^\\]]+)] (.+)$");
     private static final Pattern FROM_PREFIX = Pattern.compile("^From ([A-Za-z0-9_]{1,16}): (.+)$");
-    private static final Pattern FROM_PAREN = Pattern.compile("^\\(From\\s+([A-Za-z0-9_]{1,16})\\)(?::)?\\s+(.+)$");
-    private static final Pattern FORMATTING_CODES = Pattern.compile("§.");
+    private static final Pattern FROM_PAREN = Pattern.compile("^\\(From\\s+(?:\\[[^\\]]+\\]\\s+)?([A-Za-z0-9_]{1,16})(?:\\s*->\\s*[^)]+)?\\)(?::)?\\s+(.+)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern FORMATTING_CODES = Pattern.compile("\u00A7.");
 
     private WhisperParser() {
     }
@@ -40,12 +40,19 @@ public final class WhisperParser {
     public record IncomingWhisper(String sender, String message) {
     }
 
+    public static String stripFormattingCodes(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        return FORMATTING_CODES.matcher(raw).replaceAll("");
+    }
+
     public static IncomingWhisper parseSystemWhisper(String rawText, String localPlayerName) {
         if (rawText == null || rawText.isBlank() || rawText.length() > MAX_INPUT_LENGTH) {
             return null;
         }
         try {
-            String clean = FORMATTING_CODES.matcher(rawText).replaceAll("").trim();
+            String clean = stripFormattingCodes(rawText).trim();
             if (clean.isEmpty()) {
                 return null;
             }

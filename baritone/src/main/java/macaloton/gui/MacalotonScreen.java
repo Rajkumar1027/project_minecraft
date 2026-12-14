@@ -546,7 +546,7 @@ public class MacalotonScreen extends Screen {
         int targetBoxW = innerW - addBtnW - 6;
         this.targetAddBox = new EditBox(this.font, leftX, top + 56, targetBoxW, 18, Component.literal("Add Target Player"));
         this.targetAddBox.setMaxLength(16);
-        this.targetAddBox.setHint(Component.literal("Owner username (e.g. SHIFT)"));
+        this.targetAddBox.setHint(Component.literal("Buyer username (e.g. jon)"));
         this.targetAddBox.setValue(this.ordersTargetInputText == null ? "" : this.ordersTargetInputText);
         addRenderableWidget(this.targetAddBox);
 
@@ -646,7 +646,7 @@ public class MacalotonScreen extends Screen {
         try {
             List<String> next = new ArrayList<>(this.draft.getOrders().getTargetPlayers());
             next.add(candidate);
-            List<String> validated = MacalotonConfigValidator.validateOrdersTargetPlayers(next, this.draft.getOwnerUsernames());
+            List<String> validated = MacalotonConfigValidator.validateOrdersTargetPlayers(next);
             this.draft.getOrders().setTargetPlayers(validated);
             if (candidate.equals(this.ordersTargetInputText == null ? "" : this.ordersTargetInputText.trim())) {
                 this.ordersTargetInputText = "";
@@ -694,6 +694,16 @@ public class MacalotonScreen extends Screen {
                 candidate.getOrders().setFullnessThreshold(parsedFullness);
                 candidate.getOrders().setItems(parsedItems);
 
+                boolean committedPendingTarget = false;
+                if (this.ordersTargetInputText != null && !this.ordersTargetInputText.isBlank()) {
+                    List<String> targets = new ArrayList<>(candidate.getOrders().getTargetPlayers());
+                    targets.add(this.ordersTargetInputText.trim());
+                    candidate.getOrders().setTargetPlayers(
+                            MacalotonConfigValidator.validateOrdersTargetPlayers(targets)
+                    );
+                    committedPendingTarget = true;
+                }
+
                 MacalotonConfigValidator.ValidationResult validation = MacalotonConfigValidator.validateForSave(candidate);
                 if (!validation.valid()) {
                     setStatus(validation.errorMessage(), true);
@@ -708,6 +718,9 @@ public class MacalotonScreen extends Screen {
                     this.runtime.getLlmRouter().resetHealthForReload();
                 }
 
+                if (committedPendingTarget) {
+                    this.ordersTargetInputText = "";
+                }
                 this.draft = this.configManager.getConfig().copy();
                 syncTextDraftsFromConfig();
                 refreshSecretKeys();
@@ -896,7 +909,7 @@ public class MacalotonScreen extends Screen {
 
         List<String> targets = this.draft.getOrders().getTargetPlayers();
         if (targets.isEmpty()) {
-            graphics.text(this.font, "No order targets (must be on Owners allowlist).", leftX, top + ORDERS_TARGETS_LIST_OFFSET + 4, COLOR_TEXT_MUTED);
+            graphics.text(this.font, "No order targets (empty = global item match).", leftX, top + ORDERS_TARGETS_LIST_OFFSET + 4, COLOR_TEXT_MUTED);
         } else {
             int perPage = this.layout.targetsPerPage();
             int start = this.targetsPage * perPage;

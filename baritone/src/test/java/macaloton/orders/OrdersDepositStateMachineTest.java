@@ -75,12 +75,21 @@ public class OrdersDepositStateMachineTest {
         assertNotNull(err2);
         assertEquals(OrdersDepositStateMachine.State.ABORTED, sm.getState());
 
-        // Non-owner injected into targetPlayers -> strictly rejected at runtime
-        cfg.getOrders().setTargetPlayers(List.of("OwnerA", "Stranger"));
+        // Non-owner valid buyer username (e.g. "jon") is accepted; only invalid usernames are rejected
+        cfg.getOrders().setTargetPlayers(List.of("OwnerA", "jon"));
+        assertEquals(List.of("OwnerA", "jon"), OrdersDepositStateMachine.validateRuntimeTargetPlayers(cfg));
+
+        // Empty targetPlayers is allowed and dispatches global /orders
+        cfg.getOrders().setTargetPlayers(List.of());
+        assertNull(sm.startDeposit(cfg, inv, armedSafe()));
+        assertEquals("", sm.getActiveTargetPlayer());
+
+        // Invalid username only -> blocked
+        cfg.getOrders().setTargetPlayers(List.of("Invalid Space!"));
         assertTrue(OrdersDepositStateMachine.validateRuntimeTargetPlayers(cfg).isEmpty());
         String err3 = sm.startDeposit(cfg, inv, armedSafe());
         assertNotNull(err3);
-        assertTrue(err3.contains("non-owner"));
+        assertTrue(err3.contains("invalid"));
     }
 
     @Test
@@ -101,59 +110,82 @@ public class OrdersDepositStateMachineTest {
     }
 
     @Test
-    public void executesOrderSlotMatchingQuickMoveDepositAndTaskResume() {
+    public void executesPriyoSmpTwoScreenOrderPickupAndDeliveryFlow() {
         OrdersDepositStateMachine sm = new OrdersDepositStateMachine();
         MacalotonConfig cfg = armedOrdersConfig();
+        cfg.getOrders().setTargetPlayers(List.of("jon"));
         MacalotonStateSnapshot.InventorySummary inv = inventory(32, 36, Map.of("minecraft:oak_log", 64));
 
         assertNull(sm.startDeposit(cfg, inv, armedSafe()));
-        assertEquals("OwnerA", sm.getActiveTargetPlayer());
+        assertEquals("jon", sm.getActiveTargetPlayer());
         assertEquals(OrdersDepositStateMachine.State.OPENING_ORDERS, sm.getState());
 
-        // Tick 1: sends /orders OwnerA
-        OrdersDepositStateMachine.TickAction t1 = sm.tick(armedSafe(), null, 60, 1, 36);
-        assertEquals("OwnerA", t1.sendOrdersTarget());
+        // Tick 1: sends /orders jon
+        OrdersDepositStateMachine.TickAction t1 = sm.tick(armedSafe(), null, 60, 0, 36);
+        assertEquals("orders jon", t1.sendOrdersCommand());
 
-        OrdersDepositStateMachine.OrderMenuSnapshot menuWithLogs = new OrdersDepositStateMachine.OrderMenuSnapshot(
-                "OwnerA's Orders",
+        OrdersDepositStateMachine.OrderMenuSnapshot ordersListGui = new OrdersDepositStateMachine.OrderMenuSnapshot(
+                10,
+                "Orders - jon",
                 List.of(
-                        new OrdersDepositStateMachine.OrderSlotSnapshot(11, false, "minecraft:oak_log", "Oak Log", List.of("Order: 0/256"), 1, 64),
+                        new OrdersDepositStateMachine.OrderSlotSnapshot(11, false, "minecraft:oak_log", "Oak Log", List.of("Buyer: jon", "0/256"), 1, 64),
                         new OrdersDepositStateMachine.OrderSlotSnapshot(27, true, "minecraft:oak_log", "Oak Log", List.of(), 64, 64)
                 )
         );
 
-        // Tick 2: container opens -> MATCHING_ORDER_SLOTS
-        OrdersDepositStateMachine.TickAction t2 = sm.tick(armedSafe(), menuWithLogs, 60, 1, 36);
-        assertEquals(OrdersDepositStateMachine.State.MATCHING_ORDER_SLOTS, t2.state());
+        // Tick 2: orders list opens -> HANDLING_ORDERS_LIST
+        OrdersDepositStateMachine.TickAction t2 = sm.tick(armedSafe(), ordersListGui, 60, 0, 36);
+        assertEquals(OrdersDepositStateMachine.State.HANDLING_ORDERS_LIST, t2.state());
 
-        // Tick 3: matches oak_log -> TRANSFERRING_ITEMS
-        OrdersDepositStateMachine.TickAction t3 = sm.tick(armedSafe(), menuWithLogs, 60, 1, 36);
-        assertEquals(OrdersDepositStateMachine.State.TRANSFERRING_ITEMS, t3.state());
+        // Tick 3: selects order slot 11 with PICKUP -> WAIT_FOR_DELIVER_GUI
+        OrdersDepositStateMachine.TickAction t3 = sm.tick(armedSafe(), ordersListGui, 60, 0, 36);
+        assertEquals(OrdersDepositStateMachine.State.WAIT_FOR_DELIVER_GUI, t3.state());
+        assertEquals(Integer.valueOf(11), t3.clickSlotIndex());
+        assertEquals(OrdersDepositStateMachine.ClickActionType.PICKUP, t3.clickType());
 
-        // Tick 4: issues QUICK_MOVE on player slot 27
-        OrdersDepositStateMachine.TickAction t4 = sm.tick(armedSafe(), menuWithLogs, 60, 1, 36);
-        assertEquals(Integer.valueOf(27), t4.quickMoveSlotIndex());
+        OrdersDepositStateMachine.OrderMenuSnapshot deliverGui = new OrdersDepositStateMachine.OrderMenuSnapshot(
+                11,
+                "Deliver Items",
+                List.of(
+                        new OrdersDepositStateMachine.OrderSlotSnapshot(0, false, "", "", List.of(), 0, 64),
+                        new OrdersDepositStateMachine.OrderSlotSnapshot(27, true, "minecraft:oak_log", "Oak Log", List.of(), 64, 64)
+                )
+        );
+
+        // Tick 4: deliver GUI opens -> FILLING_DELIVERY_GUI
+        OrdersDepositStateMachine.TickAction t4 = sm.tick(armedSafe(), deliverGui, 60, 0, 36);
+        assertEquals(OrdersDepositStateMachine.State.FILLING_DELIVERY_GUI, t4.state());
+
+        // Tick 5: 1st tick settle wait (DELIVER_SETTLE_TICKS = 2)
+        sm.tick(armedSafe(), deliverGui, 60, 0, 36);
+
+        // Tick 6: issues QUICK_MOVE on player slot 27
+        OrdersDepositStateMachine.TickAction t6 = sm.tick(armedSafe(), deliverGui, 60, 0, 36);
+        assertEquals(Integer.valueOf(27), t6.clickSlotIndex());
+        assertEquals(OrdersDepositStateMachine.ClickActionType.QUICK_MOVE, t6.clickType());
         assertEquals(1, sm.getStacksTransferredThisRun());
         assertEquals(1L, sm.getTotalStacksDepositedSession());
 
-        // Tick 5: cooldown tick
-        sm.tick(armedSafe(), menuWithLogs, 60, 1, 36);
-
-        // Tick 6: player inventory slot now empty -> CLOSING
-        OrdersDepositStateMachine.OrderMenuSnapshot menuAfterMove = new OrdersDepositStateMachine.OrderMenuSnapshot(
-                "OwnerA's Orders",
+        // Tick 7: player inventory slot now empty -> WAIT_AFTER_DELIVERY + closeContainer
+        OrdersDepositStateMachine.OrderMenuSnapshot deliverAfterMove = new OrdersDepositStateMachine.OrderMenuSnapshot(
+                11,
+                "Deliver Items",
                 List.of(
-                        new OrdersDepositStateMachine.OrderSlotSnapshot(11, false, "minecraft:oak_log", "Oak Log", List.of("Order: 64/256"), 1, 64),
+                        new OrdersDepositStateMachine.OrderSlotSnapshot(0, false, "minecraft:oak_log", "Oak Log", List.of(), 64, 64),
                         new OrdersDepositStateMachine.OrderSlotSnapshot(27, true, "", "", List.of(), 0, 64)
                 )
         );
-        OrdersDepositStateMachine.TickAction t6 = sm.tick(armedSafe(), menuAfterMove, 60, 1, 36);
-        assertEquals(OrdersDepositStateMachine.State.CLOSING, t6.state());
-        assertTrue(t6.closeContainer());
+        OrdersDepositStateMachine.TickAction t7 = sm.tick(armedSafe(), deliverAfterMove, 60, 0, 36);
+        assertEquals(OrdersDepositStateMachine.State.WAIT_AFTER_DELIVERY, t7.state());
+        assertTrue(t7.closeContainer());
 
-        // Tick 7: screen closed -> RESUMING (hands back control to paused task)
-        OrdersDepositStateMachine.TickAction t7 = sm.tick(armedSafe(), null, 60, 1, 36);
-        assertEquals(OrdersDepositStateMachine.State.RESUMING, t7.state());
+        // Advance past AFTER_DELIVERY_REOPEN_TICKS (35) with screen null -> RESUMING
+        OrdersDepositStateMachine.TickAction finalAction = null;
+        for (int i = 0; i < 36; i++) {
+            finalAction = sm.tick(armedSafe(), null, 60, 0, 36);
+        }
+        assertNotNull(finalAction);
+        assertEquals(OrdersDepositStateMachine.State.RESUMING, finalAction.state());
         assertFalse(sm.isBusy());
     }
 

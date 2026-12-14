@@ -48,29 +48,27 @@ public class MacalotonConfigUiValidationTest {
     }
 
     @Test
-    public void rejectsNonOwnerInOrdersTargetPlayers() {
+    public void acceptsValidServerBuyersAndRejectsInvalidUsernamesInOrdersTargets() {
         MacalotonConfig draft = MacalotonConfig.createDefault();
         draft.setOwnerUsernames(List.of("Alice", "Bob_1"));
-        draft.getOrders().setTargetPlayers(List.of("Alice", "Mallory"));
+        draft.getOrders().setTargetPlayers(List.of("Alice", "jon"));
 
         MacalotonConfigValidator.ValidationResult result = MacalotonConfigValidator.validateForSave(draft);
-        assertFalse(result.valid());
-        assertNotNull(result.errorMessage());
-        assertTrue(result.errorMessage().contains("allowlist"));
+        assertTrue(result.valid());
+        assertEquals(List.of("Alice", "jon"), result.normalized().getOrders().getTargetPlayers());
 
         try {
-            MacalotonConfigValidator.validateOrdersTargetPlayers(List.of("Mallory"), List.of("Alice"));
-            fail("Expected non-owner target player to be rejected");
+            MacalotonConfigValidator.validateOrdersTargetPlayers(List.of("Invalid Space!"));
+            fail("Expected invalid Minecraft username to be rejected");
         } catch (IllegalArgumentException expected) {
-            assertTrue(expected.getMessage().contains("allowlist"));
+            assertTrue(expected.getMessage().contains("Invalid"));
         }
 
-        // Case-insensitive match against owner allowlist should succeed and deduplicate
+        // Case-insensitive deduplication preserves first casing
         List<String> validTargets = MacalotonConfigValidator.validateOrdersTargetPlayers(
-                List.of("alice", "Bob_1", "ALICE"),
-                List.of("Alice", "Bob_1")
+                List.of("alice", "jon", "ALICE")
         );
-        assertEquals(List.of("alice", "Bob_1"), validTargets);
+        assertEquals(List.of("alice", "jon"), validTargets);
     }
 
     @Test
@@ -129,12 +127,12 @@ public class MacalotonConfigUiValidationTest {
 
             // Attempt an invalid atomic save; disk config must stay unchanged
             MacalotonConfig invalid = valid.copy();
-            invalid.getOrders().setTargetPlayers(List.of("Intruder"));
+            invalid.getOrders().setTargetPlayers(List.of("Bad Username!"));
             try {
                 mgr.saveConfig(invalid);
                 fail("Invalid config save should throw IllegalArgumentException");
             } catch (IllegalArgumentException expected) {
-                assertTrue(expected.getMessage().contains("allowlist"));
+                assertTrue(expected.getMessage().contains("Invalid"));
             }
 
             String afterFailedSave = Files.readString(tempDir.resolve("config.json"), StandardCharsets.UTF_8);

@@ -120,6 +120,9 @@ public interface MovementHelper extends ActionCosts, Helper {
         if (DiveMiningHelper.shouldAllowAdjacentFluidBreak(false, isWater(state), diveMining, Macaloton.settings().strictLiquidCheck.value)) {
             return false;
         }
+        if (isSubmergedPlant(state)) {
+            return false;
+        }
         // only pure liquids for now
         // waterlogged blocks can have closed bottom sides and such
         if (block instanceof LiquidBlock) {
@@ -637,6 +640,9 @@ public interface MovementHelper extends ActionCosts, Helper {
 
     static double getMiningDurationTicks0(CalculationContext context, int x, int y, int z, BlockState state, boolean includeFalling) {
         Block block = state.getBlock();
+        if (isSubmergedPlant(state)) {
+            return 1.0;
+        }
         if (!canWalkThrough(context, x, y, z, state)) {
             if (!state.getFluidState().isEmpty()) {
                 return COST_INF;
@@ -755,6 +761,14 @@ public interface MovementHelper extends ActionCosts, Helper {
      * @param state The block state
      * @return Whether or not the block is water
      */
+    static boolean isSubmergedPlant(BlockState state) {
+        Block block = state.getBlock();
+        return block == Blocks.KELP
+                || block == Blocks.KELP_PLANT
+                || block == Blocks.SEAGRASS
+                || block == Blocks.TALL_SEAGRASS;
+    }
+
     static boolean isWater(BlockState state) {
         Fluid f = state.getFluidState().getType();
         return f == Fluids.WATER || f == Fluids.FLOWING_WATER;

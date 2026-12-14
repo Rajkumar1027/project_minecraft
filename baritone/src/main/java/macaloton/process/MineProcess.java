@@ -62,6 +62,8 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
     private GoalRunAway branchPointRunaway;
     private int desiredQuantity;
     private int tickCount;
+    private int consecutiveCalcFailures;
+    private int emptyRescanCount;
 
     public MineProcess(Macaloton macaloton) {
         super(macaloton);
@@ -89,6 +91,7 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
             }
         }
         if (calcFailed) {
+            this.consecutiveCalcFailures++;
             if (!knownOreLocations.isEmpty() && Macaloton.settings().blacklistClosestOnFailure.value) {
                 logDirect("Unable to find any path to " + filter + ", blacklisting presumably unreachable closest instance...");
                 if (Macaloton.settings().notificationOnMineFail.value) {
@@ -96,14 +99,25 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
                 }
                 knownOreLocations.stream().min(Comparator.comparingDouble(ctx.playerFeet()::distSqr)).ifPresent(blacklist::add);
                 knownOreLocations.removeIf(blacklist::contains);
-            } else {
-                logDirect("Unable to find any path to " + filter + ", canceling mine");
-                if (Macaloton.settings().notificationOnMineFail.value) {
-                    logNotification("Unable to find any path to " + filter + ", canceling mine", true);
-                }
-                cancel();
-                return null;
             }
+            if (knownOreLocations.isEmpty()) {
+                if (this.consecutiveCalcFailures == 2 && !blacklist.isEmpty()) {
+                    blacklist.clear();
+                }
+                if (this.consecutiveCalcFailures <= 3) {
+                    rescan(new ArrayList<>(), new CalculationContext(macaloton, true));
+                }
+                if (knownOreLocations.isEmpty() && !Macaloton.settings().exploreForBlocks.value && this.consecutiveCalcFailures >= 3) {
+                    logDirect("Unable to find any path to " + filter + ", canceling mine");
+                    if (Macaloton.settings().notificationOnMineFail.value) {
+                        logNotification("Unable to find any path to " + filter + ", canceling mine", true);
+                    }
+                    cancel();
+                    return null;
+                }
+            }
+        } else if (!knownOreLocations.isEmpty()) {
+            this.consecutiveCalcFailures = 0;
         }
 
         updateLoucaSystem();
@@ -241,12 +255,13 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
         List<BlockPos> locs = searchWorld(context, filter, Macaloton.settings().mineMaxOreLocationsCount.value, already, blacklist, dropped);
         locs.addAll(dropped);
         if (locs.isEmpty() && !Macaloton.settings().exploreForBlocks.value) {
-            logDirect("No locations for " + filter + " known, cancelling");
-            if (Macaloton.settings().notificationOnMineFail.value) {
-                logNotification("No locations for " + filter + " known, cancelling", true);
+            this.emptyRescanCount++;
+            if (this.emptyRescanCount >= 3 && already.isEmpty()) {
+                knownOreLocations = Collections.emptyList();
+                return;
             }
-            cancel();
-            return;
+        } else {
+            this.emptyRescanCount = 0;
         }
         knownOreLocations = locs;
     }
@@ -264,6 +279,11 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
     }
 
     private Goal coalesce(BlockPos loc, List<BlockPos> locs, CalculationContext context) {
+        Block targetBlock = context.get(loc.getX(), loc.getY(), loc.getZ()).getBlock();
+        if (targetBlock == Blocks.KELP || targetBlock == Blocks.KELP_PLANT
+                || targetBlock == Blocks.SEAGRASS || targetBlock == Blocks.TALL_SEAGRASS) {
+            return new GoalBlock(loc);
+        }
         boolean submergedTarget = context.diveMining
                 && (MovementHelper.isWater(context.get(loc.above()))
                 || MovementHelper.isWater(context.get(loc.north()))
@@ -458,6 +478,7 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
         });
         List<BlockPos> locs = locs2
                 .stream()
+                .map(pos -> resolveKelpBase(ctx.bsi, pos))
                 .distinct()
 
                 // remove any that are within loaded chunks that aren't actually what we want
@@ -523,9 +544,50 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
         mine(quantity, new BlockOptionalMetaLookup(blocks));
     }
 
+    public static BlockPos resolveKelpBase(BlockStateInterface bsi, BlockPos pos) {
+        if (bsi == null || pos == null) {
+            return pos;
+        }
+        Block block = bsi.get0(pos).getBlock();
+        if (block != Blocks.KELP && block != Blocks.KELP_PLANT) {
+            return pos;
+        }
+        BlockPos cursor = pos;
+        while (cursor.getY() > -64) {
+            Block below = bsi.get0(cursor.getX(), cursor.getY() - 1, cursor.getZ()).getBlock();
+            if (below == Blocks.KELP_PLANT || below == Blocks.KELP) {
+                cursor = cursor.below();
+            } else {
+                break;
+            }
+        }
+        return cursor;
+    }
+
+    public static BlockOptionalMetaLookup expandFilterForKelp(BlockOptionalMetaLookup filter) {
+        if (filter == null) {
+            return null;
+        }
+        boolean hasKelp = false;
+        boolean hasKelpPlant = false;
+        for (BlockOptionalMeta bom : filter.blocks()) {
+            if (bom.getBlock() == Blocks.KELP) {
+                hasKelp = true;
+            } else if (bom.getBlock() == Blocks.KELP_PLANT) {
+                hasKelpPlant = true;
+            }
+        }
+        if (!hasKelp || hasKelpPlant) {
+            return filter;
+        }
+        List<BlockOptionalMeta> expanded = new ArrayList<>(filter.blocks());
+        expanded.add(new BlockOptionalMeta(Blocks.KELP_PLANT));
+        return new BlockOptionalMetaLookup(expanded.toArray(new BlockOptionalMeta[0]));
+    }
+
     @Override
     public void mine(int quantity, BlockOptionalMetaLookup filter) {
-        this.filter = filter;
+        this.filter = expandFilterForKelp(filter);
         if (this.filterFilter() == null) {
             this.filter = null;
         }
@@ -535,7 +597,9 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
         this.branchPoint = null;
         this.branchPointRunaway = null;
         this.anticipatedDrops = new HashMap<>();
-        if (filter != null) {
+        this.consecutiveCalcFailures = 0;
+        this.emptyRescanCount = 0;
+        if (this.filter != null) {
             rescan(new ArrayList<>(), new CalculationContext(macaloton));
         }
     }

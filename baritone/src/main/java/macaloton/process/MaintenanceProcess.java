@@ -64,6 +64,10 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
     private boolean offhandDisplaced = false;
     private int modeTicks = 0;
     private int throwCooldown = 0;
+    private long tickCounter = 0L;
+    private long noFoodCooldownUntilTick = 0L;
+    private int lastNoFoodInvHash = 0;
+    private long eatTimeoutCooldownUntilTick = 0L;
 
     public MaintenanceProcess(Macaloton macaloton) {
         super(macaloton);
@@ -75,15 +79,30 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
 
     @Override
     public boolean isActive() {
+        this.tickCounter++;
         if (ctx.player() == null || ctx.world() == null) {
             restoreDisplacedState();
+            this.activeMode = MaintenancePlanner.Mode.IDLE;
             return false;
         }
         LocalPlayer player = ctx.player();
         boolean hasTask = hasUnderlyingActiveTask();
         boolean safe = isSafeToMaintain(player);
 
-        MaintenancePlanner.FoodSlotCandidate food = findBestSafeFood(player.getInventory());
+        int invHash = computeInventoryFoodSignature(player.getInventory());
+        boolean inNoFoodCooldown = this.tickCounter < this.noFoodCooldownUntilTick && invHash == this.lastNoFoodInvHash;
+        boolean inEatTimeoutCooldown = this.tickCounter < this.eatTimeoutCooldownUntilTick;
+
+        MaintenancePlanner.FoodSlotCandidate food = (inNoFoodCooldown || inEatTimeoutCooldown)
+                ? null
+                : findBestSafeFood(player.getInventory());
+
+        if (food == null && !inNoFoodCooldown && !inEatTimeoutCooldown
+                && player.getFoodData().getFoodLevel() <= Macaloton.settings().eatHungerThreshold.value) {
+            this.noFoodCooldownUntilTick = this.tickCounter + 40L;
+            this.lastNoFoodInvHash = invHash;
+        }
+
         MacalotonStateSnapshot.InventorySummary invSummary = MacalotonStateProvider.captureInventorySummary(player);
         boolean repairing = this.activeMode == MaintenancePlanner.Mode.REPAIRING_XP_BOTTLE
                 || this.activeMode == MaintenancePlanner.Mode.REPAIRING_XP_ORB;
@@ -100,7 +119,7 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
                 new MaintenancePlanner.MaintenanceSnapshot(
                         hasTask,
                         safe,
-                        Macaloton.settings().autoEatEnabled.value,
+                        Macaloton.settings().autoEatEnabled.value && !inEatTimeoutCooldown,
                         player.getFoodData().getFoodLevel(),
                         Macaloton.settings().eatHungerThreshold.value,
                         food != null,
@@ -128,6 +147,7 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
 
         if (this.activeMode == MaintenancePlanner.Mode.EATING && this.modeTicks >= MAX_EAT_TICKS) {
             recordHistory("maintenance", "timeout", "eating", -0.2);
+            this.eatTimeoutCooldownUntilTick = this.tickCounter + 60L;
             restoreDisplacedState();
             this.activeMode = MaintenancePlanner.Mode.IDLE;
         } else if ((this.activeMode == MaintenancePlanner.Mode.REPAIRING_XP_BOTTLE
@@ -139,6 +159,22 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
         }
 
         return this.activeMode != MaintenancePlanner.Mode.IDLE;
+    }
+
+    private static int computeInventoryFoodSignature(Inventory inv) {
+        if (inv == null) {
+            return 0;
+        }
+        int hash = 1;
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = inv.getItem(i);
+            if (stack != null && !stack.isEmpty() && stack.get(DataComponents.FOOD) != null) {
+                hash = 31 * hash + i;
+                hash = 31 * hash + stack.getItem().hashCode();
+                hash = 31 * hash + stack.getCount();
+            }
+        }
+        return hash;
     }
 
     private boolean hasUnderlyingActiveTask() {

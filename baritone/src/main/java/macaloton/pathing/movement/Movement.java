@@ -154,7 +154,9 @@ public abstract class Movement implements IMovement, MovementHelper {
 
         if (shouldSwim) {
             boolean runningSwim = status == MovementStatus.RUNNING && isSwimming;
-            boolean holdJump = runningSwim || (!isSwimming && onGround && playerY < destY + 0.6) || (isSwimming && onGround);
+            boolean descendingUnderwater = underWater && playerY > destY + 0.3;
+            boolean holdJump = !descendingUnderwater
+                    && (runningSwim || (!isSwimming && onGround && playerY < destY + 0.6) || (isSwimming && onGround));
             return new SwimDecision(true, true, holdJump, runningSwim);
         }
         boolean bobJump = playerY < destY + 0.6 || underWater;
@@ -191,7 +193,7 @@ public abstract class Movement implements IMovement, MovementHelper {
             if (swim.shouldSwim()) {
                 currentState.setInput(Input.SPRINT, true);
                 ctx.player().setSprinting(true);
-                if (swim.applyWaterlinePitch()) {
+                if (swim.applyWaterlinePitch() && !currentState.getTarget().hasToForceRotations()) {
                     holdWaterline();
                     preTurnIntoTheBend();
                 }
@@ -219,11 +221,18 @@ public abstract class Movement implements IMovement, MovementHelper {
             currentState.setInput(Input.CLICK_LEFT, true);
         }
 
-        // If the movement target has to force the new rotations, or we aren't using silent move, then force the rotations
-        currentState.getTarget().getRotation().ifPresent(rotation ->
-                macaloton.getLookBehavior().updateTarget(
-                        rotation,
-                        currentState.getTarget().hasToForceRotations()));
+        // If the movement target has to force the new rotations, or we aren't steering waterline pitch, apply target rotation
+        boolean waterlineSteered = (MovementHelper.isLiquid(ctx, ctx.playerFeet()) || ctx.player().isInWater())
+                && shouldSwim()
+                && currentState.getStatus() == MovementStatus.RUNNING
+                && ctx.player().isSwimming()
+                && !currentState.getTarget().hasToForceRotations();
+        if (!waterlineSteered) {
+            currentState.getTarget().getRotation().ifPresent(rotation ->
+                    macaloton.getLookBehavior().updateTarget(
+                            rotation,
+                            currentState.getTarget().hasToForceRotations()));
+        }
         macaloton.getInputOverrideHandler().clearAllKeys();
         currentState.getInputStates().forEach((input, forced) -> {
             macaloton.getInputOverrideHandler().setInputForceState(input, forced);
@@ -334,6 +343,9 @@ public abstract class Movement implements IMovement, MovementHelper {
     ) {
         if (diveMining && destY < srcY) {
             return destY + 0.1;
+        }
+        if (underWater && diveMining && destY < surfaceY - 1.5) {
+            return destY + 0.15;
         }
         double targetY = Math.max(surfaceY - WATERLINE_DEPTH, destY + DEST_CLEARANCE);
         if (underWater && destY >= Math.floor(feetY)) {

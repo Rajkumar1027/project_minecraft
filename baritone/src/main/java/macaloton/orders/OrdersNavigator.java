@@ -143,18 +143,25 @@ public final class OrdersNavigator {
                 OrdersDepositStateMachine.DEFAULT_MAX_STACKS_PER_RUN
         );
 
-        if (action.sendOrdersTarget() != null && mc.player.connection != null) {
-            mc.player.connection.sendCommand("orders " + action.sendOrdersTarget());
+        if (action.sendOrdersCommand() != null && mc.player.connection != null) {
+            String cmd = action.sendOrdersCommand().startsWith("/")
+                    ? action.sendOrdersCommand().substring(1)
+                    : action.sendOrdersCommand();
+            mc.player.connection.sendCommand(cmd);
         }
-        if (action.quickMoveSlotIndex() != null
+        if (action.clickSlotIndex() != null
+                && action.clickType() != OrdersDepositStateMachine.ClickActionType.NONE
                 && mc.gui != null
                 && mc.gui.screen() instanceof AbstractContainerScreen<?> screen) {
             AbstractContainerMenu menu = screen.getMenu();
+            ContainerInput inputType = action.clickType() == OrdersDepositStateMachine.ClickActionType.PICKUP
+                    ? ContainerInput.PICKUP
+                    : ContainerInput.QUICK_MOVE;
             macaloton.getPlayerContext().playerController().windowClick(
                     menu.containerId,
-                    action.quickMoveSlotIndex(),
+                    action.clickSlotIndex(),
                     0,
-                    ContainerInput.QUICK_MOVE,
+                    inputType,
                     mc.player
             );
         }
@@ -257,16 +264,25 @@ public final class OrdersNavigator {
                     stack.getMaxStackSize()
             ));
         }
-        return new OrdersDepositStateMachine.OrderMenuSnapshot(title, slots);
+        return new OrdersDepositStateMachine.OrderMenuSnapshot(menu.containerId, title, slots);
     }
 
     private static void closeOpenContainer(Minecraft mc) {
         if (mc == null) {
             return;
         }
+        if (mc.gui != null && mc.gui.screen() instanceof AbstractContainerScreen<?> screen) {
+            screen.onClose();
+        }
         LocalPlayer player = mc.player;
         if (player != null && player.containerMenu != player.inventoryMenu) {
             player.closeContainer();
+        }
+        if (mc.gui != null && mc.gui.screen() instanceof AbstractContainerScreen<?>) {
+            mc.gui.setScreen(null);
+        }
+        if (mc.mouseHandler != null) {
+            mc.mouseHandler.grabMouse();
         }
     }
 }

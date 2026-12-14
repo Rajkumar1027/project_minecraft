@@ -43,6 +43,7 @@ import macaloton.safety.SurvivalFailsafe;
 import macaloton.orders.OrdersNavigator;
 import macaloton.shop.ShopNavigator;
 import macaloton.state.MacalotonStateProvider;
+import macaloton.whisper.WhisperParser;
 import macaloton.state.MacalotonStateSnapshot;
 import macaloton.state.StateEventHistory;
 import net.minecraft.ChatFormatting;
@@ -272,7 +273,7 @@ public class MacalotonRuntime {
         if (rawBody == null || rawBody.isBlank()) {
             return false;
         }
-        String normalized = rawBody.trim().replaceAll("\\s+", " ");
+        String normalized = WhisperParser.stripFormattingCodes(rawBody).trim().replaceAll("\\s+", " ");
         while (normalized.startsWith("#") || normalized.startsWith("/")) {
             normalized = normalized.substring(1).trim();
         }
@@ -292,11 +293,12 @@ public class MacalotonRuntime {
         if (!hasPlayerAndLevel || sender == null || sender.isBlank() || body == null || body.isBlank()) {
             return WhisperAction.IGNORE;
         }
-        String trimmedBody = body.trim();
-        if (trimmedBody.isEmpty() || trimmedBody.length() > MAX_INCOMING_WHISPER_LENGTH) {
+        String cleanSender = WhisperParser.stripFormattingCodes(sender).trim();
+        String trimmedBody = WhisperParser.stripFormattingCodes(body).trim();
+        if (cleanSender.isEmpty() || trimmedBody.isEmpty() || trimmedBody.length() > MAX_INCOMING_WHISPER_LENGTH) {
             return WhisperAction.IGNORE;
         }
-        if (config == null || config.getOwnerUsernames().isEmpty() || !config.isOwner(sender)) {
+        if (config == null || config.getOwnerUsernames().isEmpty() || !config.isOwner(cleanSender)) {
             return WhisperAction.IGNORE;
         }
         if (isKillSwitchCommand(trimmedBody)) {

@@ -140,4 +140,19 @@ public class SwimAndBreathTest {
         assertEquals(BreathStateMachine.Phase.INACTIVE, waterBreathing.phase());
         assertFalse(waterBreathing.shouldTakeControl());
     }
+
+    @Test
+    public void descendingAndSubmergedSwimAvoidsJumpOscillationAndSurfaceDetours() {
+        // Descending underwater (playerY 60.0 -> destY 58.0) must NOT hold JUMP
+        Movement.SwimDecision descending = Movement.evaluateSwimInputs(
+                true, true, true, true, true, false, false,
+                20, 250, 300, 100, 60.0, 58.0, MovementStatus.RUNNING
+        );
+        assertTrue(descending.shouldSwim());
+        assertFalse(descending.forceJump());
+
+        // Submerged horizontal swim at y=55 with surface at y=63 must NOT detour up to surface
+        double submergedTarget = Movement.computeWaterlineTargetY(63.0, 55.0, 55, 55, true, true);
+        assertTrue("Expected submerged target near destY (55.15), got " + submergedTarget, submergedTarget < 56.0);
+    }
 }

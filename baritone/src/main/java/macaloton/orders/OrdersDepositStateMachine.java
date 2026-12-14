@@ -35,11 +35,19 @@ public final class OrdersDepositStateMachine {
     public enum State {
         IDLE,
         OPENING_ORDERS,
-        MATCHING_ORDER_SLOTS,
-        TRANSFERRING_ITEMS,
+        HANDLING_ORDERS_LIST,
+        WAIT_FOR_DELIVER_GUI,
+        FILLING_DELIVERY_GUI,
+        WAIT_AFTER_DELIVERY,
         CLOSING,
         RESUMING,
         ABORTED
+    }
+
+    public enum ClickActionType {
+        NONE,
+        PICKUP,
+        QUICK_MOVE
     }
 
     public record OrderSlotSnapshot(
@@ -54,9 +62,13 @@ public final class OrdersDepositStateMachine {
     }
 
     public record OrderMenuSnapshot(
+            int containerId,
             String title,
             List<OrderSlotSnapshot> slots
     ) {
+        public OrderMenuSnapshot(String title, List<OrderSlotSnapshot> slots) {
+            this(1, title, slots);
+        }
     }
 
     public record OrdersSafetySnapshot(
@@ -83,16 +95,21 @@ public final class OrdersDepositStateMachine {
 
     public record TickAction(
             State state,
-            String sendOrdersTarget,
-            Integer quickMoveSlotIndex,
+            String sendOrdersCommand,
+            Integer clickSlotIndex,
+            ClickActionType clickType,
             boolean closeContainer,
             String statusReason
     ) {
     }
 
-    public static final int DEFAULT_STEP_TIMEOUT_TICKS = 60;
-    public static final int DEFAULT_CLICK_COOLDOWN_TICKS = 4;
+    public static final int DEFAULT_STEP_TIMEOUT_TICKS = 160;
+    public static final int DEFAULT_OPEN_TIMEOUT_TICKS = 200;
+    public static final int DEFAULT_CLICK_COOLDOWN_TICKS = 1;
     public static final int DEFAULT_MAX_STACKS_PER_RUN = 36;
+    private static final int DELIVER_SETTLE_TICKS = 2;
+    private static final int AFTER_DELIVERY_MIN_WAIT_TICKS = 5;
+    private static final int AFTER_DELIVERY_REOPEN_TICKS = 35;
 
     private static final Pattern FORMATTING_CODE = Pattern.compile("\u00A7.");
 
@@ -106,6 +123,9 @@ public final class OrdersDepositStateMachine {
     private long totalStacksDepositedSession = 0L;
     private int roundRobinIndex = 0;
     private boolean commandSent = false;
+    private int ordersListContainerId = -1;
+    private int lastClosedContainerId = -1;
+    private int deliveryCyclesThisRun = 0;
     private String lastOutcomeReason = "";
 
     public State getState() {
@@ -138,8 +158,14 @@ public final class OrdersDepositStateMachine {
         this.cooldownTicksRemaining = 0;
         this.commandSent = false;
         this.matchedOrderItems = Set.of();
+        this.ordersListContainerId = -1;
+        this.lastClosedContainerId = -1;
+        this.deliveryCyclesThisRun = 0;
     }
 
+    /**
+     * Validates configured buyer usernames at runtime. Buyers do NOT need to be on the owner allowlist.
+     */
     public static List<String> validateRuntimeTargetPlayers(MacalotonConfig config) {
         if (config == null) {
             return List.of();
@@ -154,10 +180,9 @@ public final class OrdersDepositStateMachine {
                 continue;
             }
             String trimmed = target.trim();
-            if (!config.isOwner(trimmed)) {
-                return List.of(); // Strictly reject entire list if any non-owner target exists
+            if (macaloton.config.MacalotonConfigValidator.isValidMinecraftUsername(trimmed)) {
+                valid.add(trimmed);
             }
-            valid.add(trimmed);
         }
         return List.copyOf(valid);
     }
@@ -215,9 +240,11 @@ public final class OrdersDepositStateMachine {
             return this.lastOutcomeReason;
         }
         List<String> validTargets = validateRuntimeTargetPlayers(config);
-        if (validTargets.isEmpty()) {
+        // Empty targetPlayers is allowed: dispatches global `/orders` and matches configured items across any buyer.
+        List<String> rawTargets = config.getOrders().getTargetPlayers();
+        if (rawTargets != null && !rawTargets.isEmpty() && validTargets.isEmpty()) {
             this.state = State.ABORTED;
-            this.lastOutcomeReason = "Orders blocked: targetPlayers empty or contains non-owner";
+            this.lastOutcomeReason = "Orders blocked: targetPlayers contains only invalid usernames";
             return this.lastOutcomeReason;
         }
         Set<String> orderItems = normalizeOrderItems(config);
@@ -232,15 +259,22 @@ public final class OrdersDepositStateMachine {
             return this.lastOutcomeReason;
         }
 
-        int idx = Math.floorMod(this.roundRobinIndex, validTargets.size());
-        this.roundRobinIndex = (idx + 1) % validTargets.size();
-        this.activeTargetPlayer = validTargets.get(idx);
+        if (validTargets.isEmpty()) {
+            this.activeTargetPlayer = "";
+        } else {
+            int idx = Math.floorMod(this.roundRobinIndex, validTargets.size());
+            this.roundRobinIndex = (idx + 1) % validTargets.size();
+            this.activeTargetPlayer = validTargets.get(idx);
+        }
         this.configuredItems = orderItems;
         this.matchedOrderItems = Set.of();
         this.ticksInStep = 0;
         this.cooldownTicksRemaining = 0;
         this.stacksTransferredThisRun = 0;
         this.commandSent = false;
+        this.ordersListContainerId = -1;
+        this.lastClosedContainerId = -1;
+        this.deliveryCyclesThisRun = 0;
         this.state = State.OPENING_ORDERS;
         this.lastOutcomeReason = "";
         return null;
@@ -259,111 +293,301 @@ public final class OrdersDepositStateMachine {
             int maxStacksPerRun
     ) {
         if (!isBusy()) {
-            return new TickAction(this.state, null, null, false, this.lastOutcomeReason);
+            return new TickAction(this.state, null, null, ClickActionType.NONE, false, this.lastOutcomeReason);
         }
         if (safety == null || !safety.isSafeAndArmed()) {
             abort("Safety or kill-switch interrupted /orders");
-            return new TickAction(this.state, null, null, openMenu != null, this.lastOutcomeReason);
+            return new TickAction(this.state, null, null, ClickActionType.NONE, openMenu != null, this.lastOutcomeReason);
         }
 
         int safeTimeout = Math.max(10, stepTimeoutTicks);
         this.ticksInStep++;
         if (this.ticksInStep > safeTimeout) {
             abort("Timed out in " + this.state.name());
-            return new TickAction(this.state, null, null, openMenu != null, this.lastOutcomeReason);
+            return new TickAction(this.state, null, null, ClickActionType.NONE, openMenu != null, this.lastOutcomeReason);
         }
 
         return switch (this.state) {
             case OPENING_ORDERS -> handleOpeningOrders(openMenu);
-            case MATCHING_ORDER_SLOTS -> handleMatchingSlots(openMenu);
-            case TRANSFERRING_ITEMS -> handleTransferringItems(openMenu, clickCooldownTicks, maxStacksPerRun);
+            case HANDLING_ORDERS_LIST -> handleOrdersList(openMenu);
+            case WAIT_FOR_DELIVER_GUI -> handleWaitForDeliverGui(openMenu);
+            case FILLING_DELIVERY_GUI -> handleFillingDeliveryGui(openMenu, clickCooldownTicks, maxStacksPerRun);
+            case WAIT_AFTER_DELIVERY -> handleWaitAfterDelivery(openMenu, maxStacksPerRun);
             case CLOSING -> handleClosing(openMenu);
-            default -> new TickAction(this.state, null, null, false, this.lastOutcomeReason);
+            default -> new TickAction(this.state, null, null, ClickActionType.NONE, false, this.lastOutcomeReason);
         };
+    }
+
+    private String buildOrdersCommand() {
+        return this.activeTargetPlayer == null || this.activeTargetPlayer.isBlank()
+                ? "orders"
+                : "orders " + this.activeTargetPlayer;
+    }
+
+    private static boolean isDeliverScreenTitle(String title) {
+        if (title == null) {
+            return false;
+        }
+        String lower = stripFormatting(title).toLowerCase(Locale.ROOT);
+        return lower.contains("deliver") || lower.contains("deposit");
+    }
+
+    private static boolean isOrderListScreenTitle(String title) {
+        if (title == null) {
+            return false;
+        }
+        String lower = stripFormatting(title).toLowerCase(Locale.ROOT);
+        return lower.contains("order") && !isDeliverScreenTitle(title);
+    }
+
+    private static boolean hasContainerLoadedItems(OrderMenuSnapshot menu) {
+        if (menu == null || menu.slots() == null) {
+            return false;
+        }
+        for (OrderSlotSnapshot slot : menu.slots()) {
+            if (slot != null && !slot.playerInventorySlot() && slot.count() > 0 && slot.itemId() != null && !slot.itemId().isBlank()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private TickAction handleOpeningOrders(OrderMenuSnapshot openMenu) {
         if (!this.commandSent) {
             this.commandSent = true;
-            return new TickAction(this.state, this.activeTargetPlayer, null, false,
-                    "Sending /orders " + this.activeTargetPlayer);
+            String cmd = buildOrdersCommand();
+            return new TickAction(this.state, cmd, null, ClickActionType.NONE, false, "Sending /" + cmd);
         }
         if (openMenu != null) {
-            this.state = State.MATCHING_ORDER_SLOTS;
             this.ticksInStep = 0;
-            return new TickAction(this.state, null, null, false, "Inspecting order slots");
+            if (isDeliverScreenTitle(openMenu.title())) {
+                this.matchedOrderItems = this.configuredItems;
+                this.state = State.FILLING_DELIVERY_GUI;
+                return new TickAction(this.state, null, null, ClickActionType.NONE, false, "Opened delivery GUI");
+            }
+            this.ordersListContainerId = openMenu.containerId();
+            this.state = State.HANDLING_ORDERS_LIST;
+            return new TickAction(this.state, null, null, ClickActionType.NONE, false, "Opened orders list GUI");
         }
-        return new TickAction(this.state, null, null, false, "Waiting for /orders container");
+        return new TickAction(this.state, null, null, ClickActionType.NONE, false, "Waiting for /orders GUI");
     }
 
-    private TickAction handleMatchingSlots(OrderMenuSnapshot openMenu) {
+    private TickAction handleOrdersList(OrderMenuSnapshot openMenu) {
         if (openMenu == null) {
-            abort("Order container closed unexpectedly");
-            return new TickAction(this.state, null, null, false, this.lastOutcomeReason);
+            abort("Orders list GUI closed unexpectedly");
+            return new TickAction(this.state, null, null, ClickActionType.NONE, false, this.lastOutcomeReason);
         }
-        Set<String> matched = findMatchingOrderItems(openMenu, this.configuredItems);
-        if (matched.isEmpty()) {
-            abort("No matching active order slots found for " + this.activeTargetPlayer);
-            return new TickAction(this.state, null, null, true, this.lastOutcomeReason);
+        if (isDeliverScreenTitle(openMenu.title())) {
+            this.matchedOrderItems = this.configuredItems;
+            this.state = State.FILLING_DELIVERY_GUI;
+            this.ticksInStep = 0;
+            return new TickAction(this.state, null, null, ClickActionType.NONE, false, "Switched to delivery GUI");
         }
-        this.matchedOrderItems = matched;
-        this.state = State.TRANSFERRING_ITEMS;
+        if (!hasContainerLoadedItems(openMenu)) {
+            return new TickAction(this.state, null, null, ClickActionType.NONE, false, "Waiting for order slots to populate");
+        }
+        OrderSlotSnapshot targetOrderSlot = findOrderListSlot(openMenu, this.configuredItems, this.activeTargetPlayer);
+        if (targetOrderSlot == null) {
+            String who = this.activeTargetPlayer == null || this.activeTargetPlayer.isBlank()
+                    ? "any buyer"
+                    : this.activeTargetPlayer;
+            abort("No matching active order slots found for " + who);
+            return new TickAction(this.state, null, null, ClickActionType.NONE, true, this.lastOutcomeReason);
+        }
+        String matchedId = resolveMatchedItemId(targetOrderSlot, this.configuredItems);
+        this.matchedOrderItems = matchedId != null ? Set.of(matchedId) : this.configuredItems;
+        this.ordersListContainerId = openMenu.containerId();
+        this.state = State.WAIT_FOR_DELIVER_GUI;
         this.ticksInStep = 0;
-        return new TickAction(this.state, null, null, false, "Matched order items: " + String.join(", ", matched));
+        return new TickAction(
+                this.state,
+                null,
+                targetOrderSlot.slotIndex(),
+                ClickActionType.PICKUP,
+                false,
+                "Selecting order slot " + targetOrderSlot.slotIndex() + " (" + targetOrderSlot.itemId() + ")"
+        );
     }
 
-    private TickAction handleTransferringItems(
+    private TickAction handleWaitForDeliverGui(OrderMenuSnapshot openMenu) {
+        if (openMenu == null) {
+            return new TickAction(this.state, null, null, ClickActionType.NONE, false, "Waiting for delivery GUI");
+        }
+        if (isDeliverScreenTitle(openMenu.title()) || openMenu.containerId() != this.ordersListContainerId) {
+            this.state = State.FILLING_DELIVERY_GUI;
+            this.ticksInStep = 0;
+            return new TickAction(this.state, null, null, ClickActionType.NONE, false, "Delivery GUI opened");
+        }
+        return new TickAction(this.state, null, null, ClickActionType.NONE, false, "Waiting for delivery GUI transition");
+    }
+
+    private TickAction handleFillingDeliveryGui(
             OrderMenuSnapshot openMenu,
             int clickCooldownTicks,
             int maxStacksPerRun
     ) {
         if (openMenu == null) {
-            this.lastOutcomeReason = "Order menu closed after " + this.stacksTransferredThisRun + " stack(s)";
+            this.lastOutcomeReason = "Delivery GUI closed after " + this.stacksTransferredThisRun + " stack(s)";
             this.state = State.RESUMING;
-            return new TickAction(this.state, null, null, false, this.lastOutcomeReason);
+            return new TickAction(this.state, null, null, ClickActionType.NONE, false, this.lastOutcomeReason);
+        }
+        if (this.ticksInStep < DELIVER_SETTLE_TICKS) {
+            return new TickAction(this.state, null, null, ClickActionType.NONE, false, "Settling delivery GUI");
         }
         if (this.cooldownTicksRemaining > 0) {
             this.cooldownTicksRemaining--;
-            return new TickAction(this.state, null, null, false, "Transfer click cooldown");
+            return new TickAction(this.state, null, null, ClickActionType.NONE, false, "Transfer click cooldown");
         }
         int safeCap = Math.max(1, maxStacksPerRun);
         if (this.stacksTransferredThisRun >= safeCap) {
+            this.lastClosedContainerId = openMenu.containerId();
+            this.deliveryCyclesThisRun++;
             this.lastOutcomeReason = "Reached per-run deposit cap (" + safeCap + " stacks)";
             this.state = State.CLOSING;
             this.ticksInStep = 0;
-            return new TickAction(this.state, null, null, true, this.lastOutcomeReason);
+            return new TickAction(this.state, null, null, ClickActionType.NONE, true, this.lastOutcomeReason);
         }
 
-        // Re-check that the order container still has room or matching slots
-        if (findMatchingOrderItems(openMenu, this.matchedOrderItems).isEmpty()) {
-            this.lastOutcomeReason = "Order full or fulfilled (" + this.stacksTransferredThisRun + " stack(s) deposited)";
-            this.state = State.CLOSING;
-            this.ticksInStep = 0;
-            return new TickAction(this.state, null, null, true, this.lastOutcomeReason);
-        }
-
+        int openContainerCapacity = countOpenDeliverySlots(openMenu, this.matchedOrderItems);
         OrderSlotSnapshot nextPlayerSlot = findNextTransferablePlayerSlot(openMenu, this.matchedOrderItems);
-        if (nextPlayerSlot == null) {
-            this.lastOutcomeReason = "Deposited " + this.stacksTransferredThisRun + " stack(s) to " + this.activeTargetPlayer;
-            this.state = State.CLOSING;
+        if (openContainerCapacity <= 0 || nextPlayerSlot == null) {
+            this.lastClosedContainerId = openMenu.containerId();
+            this.deliveryCyclesThisRun++;
+            this.lastOutcomeReason = "Deposited " + this.stacksTransferredThisRun + " stack(s)"
+                    + (this.activeTargetPlayer.isBlank() ? "" : " to " + this.activeTargetPlayer);
+            this.state = State.WAIT_AFTER_DELIVERY;
             this.ticksInStep = 0;
-            return new TickAction(this.state, null, null, true, this.lastOutcomeReason);
+            return new TickAction(this.state, null, null, ClickActionType.NONE, true, this.lastOutcomeReason);
         }
 
-        this.cooldownTicksRemaining = Math.max(1, clickCooldownTicks);
+        this.cooldownTicksRemaining = Math.max(0, clickCooldownTicks);
         this.stacksTransferredThisRun++;
         this.totalStacksDepositedSession++;
-        this.ticksInStep = 0;
-        return new TickAction(this.state, null, nextPlayerSlot.slotIndex(), false,
-                "Depositing " + nextPlayerSlot.itemId() + " from slot " + nextPlayerSlot.slotIndex());
+        return new TickAction(
+                this.state,
+                null,
+                nextPlayerSlot.slotIndex(),
+                ClickActionType.QUICK_MOVE,
+                false,
+                "Depositing " + nextPlayerSlot.itemId() + " from slot " + nextPlayerSlot.slotIndex()
+        );
+    }
+
+    private TickAction handleWaitAfterDelivery(OrderMenuSnapshot openMenu, int maxStacksPerRun) {
+        if (this.ticksInStep < AFTER_DELIVERY_MIN_WAIT_TICKS) {
+            return new TickAction(this.state, null, null, ClickActionType.NONE, false, "Waiting after delivery");
+        }
+        if (openMenu != null && openMenu.containerId() != this.lastClosedContainerId) {
+            boolean hasItemsLeft = findNextTransferablePlayerSlot(openMenu, this.configuredItems) != null;
+            if (!hasItemsLeft || this.stacksTransferredThisRun >= Math.max(1, maxStacksPerRun)) {
+                this.state = State.CLOSING;
+                this.ticksInStep = 0;
+                return new TickAction(this.state, null, null, ClickActionType.NONE, true, "Delivery complete");
+            }
+            if (isDeliverScreenTitle(openMenu.title())) {
+                this.matchedOrderItems = this.configuredItems;
+                this.state = State.FILLING_DELIVERY_GUI;
+                this.ticksInStep = 0;
+                return new TickAction(this.state, null, null, ClickActionType.NONE, false, "Continuing next delivery GUI");
+            }
+            if (isOrderListScreenTitle(openMenu.title())) {
+                this.ordersListContainerId = openMenu.containerId();
+                this.state = State.HANDLING_ORDERS_LIST;
+                this.ticksInStep = 0;
+                return new TickAction(this.state, null, null, ClickActionType.NONE, false, "Continuing next order in list");
+            }
+        }
+        if (openMenu == null && this.ticksInStep >= AFTER_DELIVERY_REOPEN_TICKS) {
+            this.state = State.RESUMING;
+            return new TickAction(this.state, null, null, ClickActionType.NONE, false, this.lastOutcomeReason);
+        }
+        return new TickAction(this.state, null, null, ClickActionType.NONE, false, "Waiting post-delivery");
     }
 
     private TickAction handleClosing(OrderMenuSnapshot openMenu) {
         if (openMenu == null) {
             this.state = State.RESUMING;
-            return new TickAction(this.state, null, null, false, this.lastOutcomeReason);
+            return new TickAction(this.state, null, null, ClickActionType.NONE, false, this.lastOutcomeReason);
         }
-        return new TickAction(this.state, null, null, true, "Closing /orders container");
+        return new TickAction(this.state, null, null, ClickActionType.NONE, true, "Closing /orders container");
+    }
+
+    public static OrderSlotSnapshot findOrderListSlot(
+            OrderMenuSnapshot menu,
+            Set<String> configuredItems,
+            String buyerFilter
+    ) {
+        if (menu == null || menu.slots() == null || configuredItems == null || configuredItems.isEmpty()) {
+            return null;
+        }
+        String buyerLower = buyerFilter == null ? "" : buyerFilter.trim().toLowerCase(Locale.ROOT);
+        OrderSlotSnapshot firstItemMatch = null;
+        for (OrderSlotSnapshot slot : menu.slots()) {
+            if (slot == null || slot.playerInventorySlot() || slot.count() <= 0) {
+                continue;
+            }
+            String matchedId = resolveMatchedItemId(slot, configuredItems);
+            if (matchedId == null) {
+                continue;
+            }
+            if (firstItemMatch == null) {
+                firstItemMatch = slot;
+            }
+            if (buyerLower.isEmpty() || slotMentionsBuyer(slot, buyerLower)) {
+                return slot;
+            }
+        }
+        // If /orders <buyer> already filtered on server, slots may not repeat the buyer name in lore
+        return firstItemMatch;
+    }
+
+    private static boolean slotMentionsBuyer(OrderSlotSnapshot slot, String buyerLower) {
+        if (stripFormatting(slot.displayName()).toLowerCase(Locale.ROOT).contains(buyerLower)) {
+            return true;
+        }
+        if (slot.loreLines() != null) {
+            for (String line : slot.loreLines()) {
+                if (line != null && stripFormatting(line).toLowerCase(Locale.ROOT).contains(buyerLower)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static String resolveMatchedItemId(OrderSlotSnapshot slot, Set<String> configuredItems) {
+        String slotId = slot.itemId() == null ? "" : slot.itemId().trim().toLowerCase(Locale.ROOT);
+        if (!slotId.isEmpty() && configuredItems.contains(slotId)) {
+            return slotId;
+        }
+        String displayLower = stripFormatting(slot.displayName()).toLowerCase(Locale.ROOT);
+        for (String targetId : configuredItems) {
+            String shortName = targetId.contains(":") ? targetId.substring(targetId.indexOf(':') + 1) : targetId;
+            String readable = shortName.replace('_', ' ');
+            if (!readable.isBlank() && displayLower.contains(readable)) {
+                return targetId;
+            }
+        }
+        return null;
+    }
+
+    public static int countOpenDeliverySlots(OrderMenuSnapshot menu, Set<String> matchedItems) {
+        if (menu == null || menu.slots() == null) {
+            return 0;
+        }
+        int open = 0;
+        for (OrderSlotSnapshot slot : menu.slots()) {
+            if (slot == null || slot.playerInventorySlot()) {
+                continue;
+            }
+            String slotId = slot.itemId() == null ? "" : slot.itemId().trim().toLowerCase(Locale.ROOT);
+            if (slotId.isEmpty() || slot.count() <= 0) {
+                open++;
+            } else if (matchedItems != null && matchedItems.contains(slotId) && slot.count() < Math.max(1, slot.maxStackSize())) {
+                open++;
+            }
+        }
+        return open;
     }
 
     public static Set<String> findMatchingOrderItems(OrderMenuSnapshot menu, Set<String> configuredItems) {
@@ -372,45 +596,15 @@ public final class OrdersDepositStateMachine {
         }
         Set<String> matched = new LinkedHashSet<>();
         for (OrderSlotSnapshot slot : menu.slots()) {
-            if (slot == null || slot.playerInventorySlot()) {
+            if (slot == null || slot.playerInventorySlot() || slot.count() <= 0) {
                 continue;
             }
-            String slotId = slot.itemId() == null ? "" : slot.itemId().trim().toLowerCase(Locale.ROOT);
-            if (!slotId.isEmpty() && configuredItems.contains(slotId)) {
-                // Only match if slot has room (empty-like or below max stack) or is an order icon with lore
-                if (slot.count() < Math.max(1, slot.maxStackSize()) || hasOrderIndicatorLore(slot.loreLines())) {
-                    matched.add(slotId);
-                }
-                continue;
-            }
-            // Fallback: check display name / lore referencing a configured item ID short name
-            String displayLower = stripFormatting(slot.displayName()).toLowerCase(Locale.ROOT);
-            for (String targetId : configuredItems) {
-                String shortName = targetId.contains(":") ? targetId.substring(targetId.indexOf(':') + 1) : targetId;
-                String readable = shortName.replace('_', ' ');
-                if (!readable.isBlank() && displayLower.contains(readable) && hasOrderIndicatorLore(slot.loreLines())) {
-                    matched.add(targetId);
-                }
+            String resolved = resolveMatchedItemId(slot, configuredItems);
+            if (resolved != null) {
+                matched.add(resolved);
             }
         }
         return Set.copyOf(matched);
-    }
-
-    private static boolean hasOrderIndicatorLore(List<String> loreLines) {
-        if (loreLines == null || loreLines.isEmpty()) {
-            return false;
-        }
-        for (String line : loreLines) {
-            if (line == null) {
-                continue;
-            }
-            String lower = stripFormatting(line).toLowerCase(Locale.ROOT);
-            if (lower.contains("order") || lower.contains("deliver") || lower.contains("deposit")
-                    || lower.contains("needed") || lower.contains("remaining") || lower.contains("/")) {
-                return true;
-            }
-        }
-        return false;
     }
 
     public static OrderSlotSnapshot findNextTransferablePlayerSlot(

@@ -130,17 +130,13 @@ public final class MacalotonConfigValidator {
         return clean;
     }
 
-    public static List<String> validateOrdersTargetPlayers(List<String> rawTargets, List<String> validOwners) {
+    /**
+     * Validates order buyer target usernames. Buyers do NOT need to be on the owner allowlist;
+     * any valid Minecraft username is accepted (e.g. server shop buyers like "jon").
+     */
+    public static List<String> validateOrdersTargetPlayers(List<String> rawTargets) {
         List<String> clean = new ArrayList<>();
         Set<String> seenLower = new LinkedHashSet<>();
-        Set<String> ownerSetLower = new LinkedHashSet<>();
-        if (validOwners != null) {
-            for (String owner : validOwners) {
-                if (owner != null && !owner.isBlank()) {
-                    ownerSetLower.add(owner.trim().toLowerCase(Locale.ROOT));
-                }
-            }
-        }
         if (rawTargets == null) {
             return clean;
         }
@@ -153,14 +149,15 @@ public final class MacalotonConfigValidator {
                 throw new IllegalArgumentException("Invalid orders target username '" + trimmed + "'");
             }
             String lower = trimmed.toLowerCase(Locale.ROOT);
-            if (!ownerSetLower.contains(lower)) {
-                throw new IllegalArgumentException("Orders target '" + trimmed + "' is not on the owner allowlist");
-            }
             if (seenLower.add(lower)) {
                 clean.add(trimmed);
             }
         }
         return clean;
+    }
+
+    public static List<String> validateOrdersTargetPlayers(List<String> rawTargets, List<String> ignoredOwners) {
+        return validateOrdersTargetPlayers(rawTargets);
     }
 
     public static List<String> normalizeAndValidateItemIds(List<String> rawItems) {

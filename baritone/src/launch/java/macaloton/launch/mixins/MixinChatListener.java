@@ -53,15 +53,23 @@ public abstract class MixinChatListener {
     )
     private void onPlayerChatMessage(PlayerChatMessage message, GameProfile sender, ChatType.Bound bound, CallbackInfo ci) {
         HookCircuitBreaker.global().runGuarded("MixinChatListener", () -> {
-            if (!macaloton$isReadyForChat() || bound == null || message == null || !bound.chatType().is(ChatType.MSG_COMMAND_INCOMING)) {
+            if (!macaloton$isReadyForChat() || bound == null || message == null) {
                 return;
             }
-            String senderName = sender != null && sender.name() != null
-                    ? sender.name()
-                    : (bound.name() != null ? bound.name().getString() : null);
             Component decorated = message.decoratedContent();
             String body = decorated != null ? decorated.getString() : null;
-            macaloton$forwardWhisper(senderName, body);
+            if (bound.chatType().is(ChatType.MSG_COMMAND_INCOMING)) {
+                String senderName = sender != null && sender.name() != null
+                        ? sender.name()
+                        : (bound.name() != null ? bound.name().getString() : null);
+                macaloton$forwardWhisper(senderName, body);
+            } else if (body != null) {
+                String localName = this.minecraft.getUser() != null ? this.minecraft.getUser().getName() : null;
+                WhisperParser.IncomingWhisper parsed = WhisperParser.parseSystemWhisper(body, localName);
+                if (parsed != null) {
+                    macaloton$forwardWhisper(parsed.sender(), parsed.message());
+                }
+            }
         });
     }
 
@@ -71,11 +79,20 @@ public abstract class MixinChatListener {
     )
     private void onDisguisedChatMessage(Component message, ChatType.Bound bound, CallbackInfo ci) {
         HookCircuitBreaker.global().runGuarded("MixinChatListener", () -> {
-            if (!macaloton$isReadyForChat() || bound == null || message == null || !bound.chatType().is(ChatType.MSG_COMMAND_INCOMING)) {
+            if (!macaloton$isReadyForChat() || bound == null || message == null) {
                 return;
             }
-            String senderName = bound.name() != null ? bound.name().getString() : null;
-            macaloton$forwardWhisper(senderName, message.getString());
+            String text = message.getString();
+            if (bound.chatType().is(ChatType.MSG_COMMAND_INCOMING)) {
+                String senderName = bound.name() != null ? bound.name().getString() : null;
+                macaloton$forwardWhisper(senderName, text);
+            } else {
+                String localName = this.minecraft.getUser() != null ? this.minecraft.getUser().getName() : null;
+                WhisperParser.IncomingWhisper parsed = WhisperParser.parseSystemWhisper(text, localName);
+                if (parsed != null) {
+                    macaloton$forwardWhisper(parsed.sender(), parsed.message());
+                }
+            }
         });
     }
 
@@ -106,9 +123,14 @@ public abstract class MixinChatListener {
         if (!macaloton$isReadyForChat() || sender == null || sender.isBlank() || body == null || body.isBlank()) {
             return;
         }
+        String cleanSender = WhisperParser.stripFormattingCodes(sender).trim();
+        String cleanBody = WhisperParser.stripFormattingCodes(body).trim();
+        if (cleanSender.isEmpty() || cleanBody.isEmpty()) {
+            return;
+        }
         IMacaloton imacaloton = MacalotonAPI.getProvider().getMacalotonForPlayer(this.minecraft.player);
         if (imacaloton instanceof Macaloton macaloton) {
-            macaloton.getMacalotonRuntime().onIncomingWhisper(sender, body);
+            macaloton.getMacalotonRuntime().onIncomingWhisper(cleanSender, cleanBody);
         }
     }
 }
