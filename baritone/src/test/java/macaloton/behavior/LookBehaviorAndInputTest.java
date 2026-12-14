@@ -125,7 +125,7 @@ public class LookBehaviorAndInputTest {
         assertTrue("Visual yaw should finish easing by smoothLookTicks",
                 new Rotation(visualYaw, visualPitch).isReallyCloseTo(target));
 
-        // When Baritone goes idle (no target on tick), smooth look override releases cleanly
+        // When Macaloton goes idle (no target on tick), smooth look override releases cleanly
         controller.onIdlePost();
         assertTrue(controller.getEffectiveRotation(freeLook).isEmpty());
 

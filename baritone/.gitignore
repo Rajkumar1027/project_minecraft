@@ -28,7 +28,7 @@ common/logs/
 .classpath
 .project
 .settings/
-baritone_Client.launch
+macaloton_Client.launch
 
 # Copyright Files
 !/.idea/copyright/Baritone.xml

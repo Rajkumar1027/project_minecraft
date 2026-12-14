@@ -1,4 +1,4 @@
-image: java:8
+image: eclipse-temurin:25-jdk
 
 before_script:
   - which java
@@ -6,8 +6,7 @@ before_script:
 
 build:
   script:
-    - ./gradlew build
-    - ./gradlew build -Pbaritone.forge_build
+    - ./gradlew build --no-daemon
   artifacts:
     paths:
       - dist/*
