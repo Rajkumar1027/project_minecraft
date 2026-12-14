@@ -73,11 +73,11 @@ public interface MovementHelper extends ActionCosts, Helper {
         // same as the one below except the "is this block ever ok to break" bit is precomputed instead of a list scan every time
         return !context.bsi.worldBorder.canPlaceAt(x, z)
                 || context.precomputedData.neverBreak(context.bsi, state)
-                || avoidAdjacentBreaking(context.bsi, x, y + 1, z, true)
-                || avoidAdjacentBreaking(context.bsi, x + 1, y, z, false)
-                || avoidAdjacentBreaking(context.bsi, x - 1, y, z, false)
-                || avoidAdjacentBreaking(context.bsi, x, y, z + 1, false)
-                || avoidAdjacentBreaking(context.bsi, x, y, z - 1, false);
+                || avoidAdjacentBreaking(context.bsi, x, y + 1, z, true, context.diveMining)
+                || avoidAdjacentBreaking(context.bsi, x + 1, y, z, false, context.diveMining)
+                || avoidAdjacentBreaking(context.bsi, x - 1, y, z, false, context.diveMining)
+                || avoidAdjacentBreaking(context.bsi, x, y, z + 1, false, context.diveMining)
+                || avoidAdjacentBreaking(context.bsi, x, y, z - 1, false, context.diveMining);
     }
 
     static boolean avoidBreaking(BlockStateInterface bsi, int x, int y, int z, BlockState state) {
@@ -97,6 +97,10 @@ public interface MovementHelper extends ActionCosts, Helper {
     }
 
     static boolean avoidAdjacentBreaking(BlockStateInterface bsi, int x, int y, int z, boolean directlyAbove) {
+        return avoidAdjacentBreaking(bsi, x, y, z, directlyAbove, Macaloton.settings().diveMining.value);
+    }
+
+    static boolean avoidAdjacentBreaking(BlockStateInterface bsi, int x, int y, int z, boolean directlyAbove, boolean diveMining) {
         // returns true if you should avoid breaking a block that's adjacent to this one (e.g. lava that will start flowing if you give it a path)
         // this is only called for north, south, east, west, and up. this is NOT called for down.
         // we assume that it's ALWAYS okay to break the block thats ABOVE liquid
@@ -108,6 +112,13 @@ public interface MovementHelper extends ActionCosts, Helper {
                 && Macaloton.settings().avoidUpdatingFallingBlocks.value // and if the setting is enabled
                 && FallingBlock.isFree(bsi.get0(x, y - 1, z))) { // and if it would fall (i.e. it's unsupported)
             return true; // dont break a block that is adjacent to unsupported gravel because it can cause really weird stuff
+        }
+        // Lava is always forbidden; water-adjacent breaking is allowed when diveMining is enabled
+        if (isLava(state)) {
+            return true;
+        }
+        if (DiveMiningHelper.shouldAllowAdjacentFluidBreak(false, isWater(state), diveMining, Macaloton.settings().strictLiquidCheck.value)) {
+            return false;
         }
         // only pure liquids for now
         // waterlogged blocks can have closed bottom sides and such
@@ -642,6 +653,14 @@ public interface MovementHelper extends ActionCosts, Helper {
                 return COST_INF;
             }
             double result = 1 / strVsBlock;
+            boolean submerged = isWater(context.get(x, y + 1, z))
+                    || isWater(context.get(x + 1, y, z))
+                    || isWater(context.get(x - 1, y, z))
+                    || isWater(context.get(x, y, z + 1))
+                    || isWater(context.get(x, y, z - 1));
+            if (submerged) {
+                result *= DiveMiningHelper.underwaterMiningMultiplier(true, context.hasAquaAffinity, true);
+            }
             result += context.breakBlockAdditionalCost;
             result *= mult;
             if (includeFalling) {

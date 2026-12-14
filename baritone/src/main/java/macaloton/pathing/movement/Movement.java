@@ -203,7 +203,13 @@ public abstract class Movement implements IMovement, MovementHelper {
                     currentState.setInput(Input.SPRINT, false);
                     ctx.player().setSprinting(false);
                 }
-                if (swim.forceJump()) {
+                if (shouldDropJumpForSeafloorAnchor(
+                        ctx.player().isInWater(),
+                        ctx.player().onGround(),
+                        currentState.getStatus() == MovementStatus.PREPPING,
+                        Macaloton.settings().diveMining.value)) {
+                    currentState.setInput(Input.JUMP, false);
+                } else if (swim.forceJump()) {
                     currentState.setInput(Input.JUMP, true);
                 }
             }
@@ -309,14 +315,45 @@ public abstract class Movement implements IMovement, MovementHelper {
      * launch us out of the water and bob us back in: the momentum after a jump assisted rise carries four
      * times the last tick's speed
      */
+    public static boolean shouldDropJumpForSeafloorAnchor(
+            boolean inWater,
+            boolean onGround,
+            boolean prepping,
+            boolean diveMining
+    ) {
+        return diveMining && inWater && prepping && !onGround;
+    }
+
+    public static double computeWaterlineTargetY(
+            double surfaceY,
+            double feetY,
+            int srcY,
+            int destY,
+            boolean underWater,
+            boolean diveMining
+    ) {
+        if (diveMining && destY < srcY) {
+            return destY + 0.1;
+        }
+        double targetY = Math.max(surfaceY - WATERLINE_DEPTH, destY + DEST_CLEARANCE);
+        if (underWater && destY >= Math.floor(feetY)) {
+            targetY = Math.max(targetY, feetY + 1.1);
+        }
+        return targetY;
+    }
+
     private void holdWaterline() {
         double feetY = ctx.player().position().y;
         double surfaceY = feetY + ctx.player().getFluidHeight(FluidTags.WATER);
-        // the waterline, unless the movement is taking us higher (climbing out onto land)
-        double targetY = Math.max(surfaceY - WATERLINE_DEPTH, dest.y + DEST_CLEARANCE);
-        if (ctx.player().isUnderWater() && dest.y >= Math.floor(feetY)) {
-            targetY = Math.max(targetY, feetY + 1.1);
-        }
+        // the waterline, unless the movement is taking us higher (climbing out onto land) or diving down
+        double targetY = computeWaterlineTargetY(
+                surfaceY,
+                feetY,
+                src.y,
+                dest.y,
+                ctx.player().isUnderWater(),
+                Macaloton.settings().diveMining.value
+        );
         double wanted = WATERLINE_GAIN * (targetY - feetY) - WATERLINE_DAMPING * ctx.player().getDeltaMovement().y;
         float pitch = pitchForSwimVelocity(wanted);
         if (pitch == ctx.playerRotations().getPitch()) {

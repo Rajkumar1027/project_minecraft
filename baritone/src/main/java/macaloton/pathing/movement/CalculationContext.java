@@ -84,6 +84,8 @@ public class CalculationContext {
     public double jumpPenalty;
     public final double walkOnWaterOnePenalty;
     public final boolean allowWalkOnMagmaBlocks;
+    public final boolean hasAquaAffinity;
+    public final boolean diveMining;
     public final BetterWorldBorder worldBorder;
     // world.dimensionType() goes through a Holder and we were calling it twice per block. per block!
     public final int minY;
@@ -165,6 +167,8 @@ public class CalculationContext {
         this.jumpPenalty = Macaloton.settings().jumpPenalty.value;
         this.walkOnWaterOnePenalty = Macaloton.settings().walkOnWaterOnePenalty.value;
         this.allowWalkOnMagmaBlocks = Macaloton.settings().allowWalkOnMagmaBlocks.value;
+        this.hasAquaAffinity = hasAquaAffinity(macaloton.getPlayerContext() != null ? macaloton.getPlayerContext().player() : null);
+        this.diveMining = Macaloton.settings().diveMining.value;
         // why cache these things here, why not let the movements just get directly from settings?
         // because if some movements are calculated one way and others are calculated another way,
         // then you get a wildly inconsistent path that isn't optimal for either scenario.
@@ -198,6 +202,23 @@ public class CalculationContext {
             }
         }
         return 1.0f;
+    }
+
+    public static boolean hasAquaAffinity(LocalPlayer player) {
+        if (player == null) {
+            return false;
+        }
+        ItemEnchantments helmetEnchants = player.getItemBySlot(EquipmentSlot.HEAD).getEnchantments();
+        for (Holder<Enchantment> enchant : helmetEnchants.keySet()) {
+            if (enchant.is(Enchantments.AQUA_AFFINITY) && helmetEnchants.getLevel(enchant) > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static double underwaterMiningMultiplier(boolean submerged, boolean hasAquaAffinity, boolean anchoredOnSolid) {
+        return DiveMiningHelper.underwaterMiningMultiplier(submerged, hasAquaAffinity, anchoredOnSolid);
     }
 
     // the memo and the bsi's block cache used to be allocated in the constructor. that's 2.8mb, and PathingBehavior

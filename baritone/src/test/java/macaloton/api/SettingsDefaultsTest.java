@@ -55,6 +55,7 @@ public class SettingsDefaultsTest {
         assertEquals(0.0d, settings.randomLooking113.value, 0.0d);
 
         assertTrue(settings.allowSwimming.defaultValue);
+        assertTrue(settings.diveMining.defaultValue);
         assertTrue(settings.breathManagement.defaultValue);
         assertEquals(Integer.valueOf(100), settings.breathReserveTicks.defaultValue);
         assertEquals(0.9d, settings.breathResumeFraction.defaultValue, 1e-6);

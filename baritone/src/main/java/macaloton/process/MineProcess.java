@@ -264,6 +264,15 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
     }
 
     private Goal coalesce(BlockPos loc, List<BlockPos> locs, CalculationContext context) {
+        boolean submergedTarget = context.diveMining
+                && (MovementHelper.isWater(context.get(loc.above()))
+                || MovementHelper.isWater(context.get(loc.north()))
+                || MovementHelper.isWater(context.get(loc.south()))
+                || MovementHelper.isWater(context.get(loc.east()))
+                || MovementHelper.isWater(context.get(loc.west())));
+        if (submergedTarget) {
+            return new GoalTwoBlocks(loc);
+        }
         boolean assumeVerticalShaftMine = !(macaloton.bsi.get0(loc.above()).getBlock() instanceof FallingBlock);
         if (!Macaloton.settings().forceInternalMining.value) {
             if (assumeVerticalShaftMine) {
@@ -501,7 +510,7 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
         if (MovementHelper.getMiningDurationTicks(ctx, pos.getX(), pos.getY(), pos.getZ(), state, true) >= COST_INF) {
             return false;
         }
-        if (MovementHelper.avoidBreaking(ctx.bsi, pos.getX(), pos.getY(), pos.getZ(), state)) {
+        if (MovementHelper.avoidBreaking(ctx, pos.getX(), pos.getY(), pos.getZ(), state)) {
             return false;
         }
 

@@ -845,6 +845,12 @@ public final class Settings {
     public final Setting<Boolean> allowSwimming = new Setting<>(true);
 
     /**
+     * Allow selecting, descending to, and breaking submerged blocks underwater (accounting for Aqua Affinity
+     * and seafloor anchoring) while still avoiding lava hazards.
+     */
+    public final Setting<Boolean> diveMining = new Setting<>(true);
+
+    /**
      * Proactively surface to recover air when underwater air supply drops below {@link #breathReserveTicks}
      * during an active task.
      */
