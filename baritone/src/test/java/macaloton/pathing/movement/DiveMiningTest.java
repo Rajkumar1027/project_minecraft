@@ -106,4 +106,26 @@ public class DiveMiningTest {
         assertFalse(resume.shouldTakeControl());
         assertTrue(resume.canResumeTask());
     }
+
+    @Test
+    public void submergedKelpAndSeagrassArePassableAndNotAvoided() {
+        assertEquals(macaloton.pathing.precompute.Ternary.YES,
+                MovementHelper.canWalkThroughBlockState(net.minecraft.world.level.block.Blocks.KELP.defaultBlockState(), List.of()));
+        assertEquals(macaloton.pathing.precompute.Ternary.YES,
+                MovementHelper.canWalkThroughBlockState(net.minecraft.world.level.block.Blocks.KELP_PLANT.defaultBlockState(), List.of()));
+        assertEquals(macaloton.pathing.precompute.Ternary.YES,
+                MovementHelper.canWalkThroughBlockState(net.minecraft.world.level.block.Blocks.SEAGRASS.defaultBlockState(), List.of()));
+        assertEquals(macaloton.pathing.precompute.Ternary.YES,
+                MovementHelper.canWalkThroughBlockState(net.minecraft.world.level.block.Blocks.TALL_SEAGRASS.defaultBlockState(), List.of()));
+
+        assertEquals(macaloton.pathing.precompute.Ternary.YES,
+                MovementHelper.fullyPassableBlockState(net.minecraft.world.level.block.Blocks.KELP.defaultBlockState()));
+        assertEquals(macaloton.pathing.precompute.Ternary.YES,
+                MovementHelper.fullyPassableBlockState(net.minecraft.world.level.block.Blocks.KELP_PLANT.defaultBlockState()));
+
+        assertFalse(MovementHelper.avoidWalkingInto(net.minecraft.world.level.block.Blocks.KELP.defaultBlockState()));
+        assertFalse(MovementHelper.avoidWalkingInto(net.minecraft.world.level.block.Blocks.KELP_PLANT.defaultBlockState()));
+        assertFalse(MovementHelper.avoidWalkingInto(net.minecraft.world.level.block.Blocks.SEAGRASS.defaultBlockState()));
+        assertFalse(MovementHelper.avoidWalkingInto(net.minecraft.world.level.block.Blocks.TALL_SEAGRASS.defaultBlockState()));
+    }
 }

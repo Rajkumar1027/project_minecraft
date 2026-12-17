@@ -154,9 +154,10 @@ public abstract class Movement implements IMovement, MovementHelper {
 
         if (shouldSwim) {
             boolean runningSwim = status == MovementStatus.RUNNING && isSwimming;
+            boolean ascendingUnderwater = underWater && destY > playerY + 0.05;
             boolean descendingUnderwater = underWater && playerY > destY + 0.3;
             boolean holdJump = !descendingUnderwater
-                    && (runningSwim || (!isSwimming && onGround && playerY < destY + 0.6) || (isSwimming && onGround));
+                    && (runningSwim || ascendingUnderwater || (!isSwimming && onGround && playerY < destY + 0.6) || (isSwimming && onGround));
             return new SwimDecision(true, true, holdJump, runningSwim);
         }
         boolean bobJump = playerY < destY + 0.6 || underWater;

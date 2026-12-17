@@ -69,6 +69,15 @@ public class SettingsDefaultsTest {
         assertTrue(settings.mendingRepairEnabled.defaultValue);
         assertEquals(0.25d, settings.mendingMinDurabilityFraction.defaultValue, 1e-6);
         assertEquals(0.85d, settings.mendingResumeFraction.defaultValue, 1e-6);
+
+        assertFalse(settings.allowStraightDownMining.defaultValue);
+        assertFalse(settings.allowStraightDownMining.value);
+
+        // Straight-down shaft digging is heavily penalized unless explicitly enabled
+        double penalized = macaloton.pathing.movement.movements.MovementDownward.computeDownwardBreakCost(6.0, false);
+        double allowed = macaloton.pathing.movement.movements.MovementDownward.computeDownwardBreakCost(6.0, true);
+        assertTrue(penalized > allowed * 4.0);
+        assertEquals(0.0, macaloton.pathing.movement.movements.MovementDownward.computeDownwardBreakCost(0.0, false), 1e-6);
     }
 
     @Test

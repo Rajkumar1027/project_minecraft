@@ -54,6 +54,13 @@ public class MovementDownward extends Movement {
         return ImmutableSet.of(src, dest);
     }
 
+    public static double computeDownwardBreakCost(double breakTicks, boolean allowStraightDownMining) {
+        if (breakTicks <= 0 || allowStraightDownMining) {
+            return breakTicks;
+        }
+        return breakTicks + Math.max(50.0, breakTicks * 3.0);
+    }
+
     public static double cost(CalculationContext context, int x, int y, int z) {
         if (!context.allowDownward) {
             return COST_INF;
@@ -67,7 +74,8 @@ public class MovementDownward extends Movement {
             return LADDER_DOWN_ONE_COST;
         } else {
             // we're standing on it, while it might be block falling, it'll be air by the time we get here in the movement
-            return FALL_N_BLOCKS_COST[1] + MovementHelper.getMiningDurationTicks(context, x, y - 1, z, down, false);
+            double breakTicks = MovementHelper.getMiningDurationTicks(context, x, y - 1, z, down, false);
+            return FALL_N_BLOCKS_COST[1] + computeDownwardBreakCost(breakTicks, context.allowStraightDownMining);
         }
     }
 

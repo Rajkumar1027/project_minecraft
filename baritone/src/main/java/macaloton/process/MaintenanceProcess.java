@@ -58,6 +58,9 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
     private static final int MAX_EAT_TICKS = 80;
     private static final int MAX_REPAIR_TICKS = 120;
     private static final int BOTTLE_THROW_COOLDOWN_TICKS = 4;
+    private static final long NO_SAFE_FOOD_COOLDOWN_TICKS = 200L;
+
+    private static volatile boolean hotbarLockActive = false;
 
     private MaintenancePlanner.Mode activeMode = MaintenancePlanner.Mode.IDLE;
     private Integer savedHotbarSlot = null;
@@ -77,12 +80,21 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
         return activeMode;
     }
 
+    public static boolean isHotbarLockActive() {
+        return hotbarLockActive;
+    }
+
+    public static void setHotbarLockActiveForTest(boolean locked) {
+        hotbarLockActive = locked;
+    }
+
     @Override
     public boolean isActive() {
         this.tickCounter++;
         if (ctx.player() == null || ctx.world() == null) {
             restoreDisplacedState();
             this.activeMode = MaintenancePlanner.Mode.IDLE;
+            hotbarLockActive = false;
             return false;
         }
         LocalPlayer player = ctx.player();
@@ -99,7 +111,7 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
 
         if (food == null && !inNoFoodCooldown && !inEatTimeoutCooldown
                 && player.getFoodData().getFoodLevel() <= Macaloton.settings().eatHungerThreshold.value) {
-            this.noFoodCooldownUntilTick = this.tickCounter + 40L;
+            this.noFoodCooldownUntilTick = this.tickCounter + NO_SAFE_FOOD_COOLDOWN_TICKS;
             this.lastNoFoodInvHash = invHash;
         }
 
@@ -158,7 +170,8 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
             this.activeMode = MaintenancePlanner.Mode.IDLE;
         }
 
-        return this.activeMode != MaintenancePlanner.Mode.IDLE;
+        hotbarLockActive = this.activeMode != MaintenancePlanner.Mode.IDLE;
+        return hotbarLockActive;
     }
 
     private static int computeInventoryFoodSignature(Inventory inv) {
@@ -376,6 +389,7 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
         this.savedHotbarSlot = null;
         this.throwCooldown = 0;
         this.modeTicks = 0;
+        hotbarLockActive = false;
         macaloton.getInputOverrideHandler().setInputForceState(Input.CLICK_RIGHT, false);
     }
 
@@ -389,6 +403,7 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
     public void onLostControl() {
         restoreDisplacedState();
         this.activeMode = MaintenancePlanner.Mode.IDLE;
+        hotbarLockActive = false;
     }
 
     @Override

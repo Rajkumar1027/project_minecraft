@@ -80,6 +80,22 @@ public class SwimAndBreathTest {
                 20, 280, 300, 100, 61.0, 61.0, MovementStatus.PREPPING
         );
         assertFalse(prepping.shouldSwim());
+
+        // Ascending a 1-block underwater seafloor step (destY > playerY) holds JUMP cleanly even before swim pose engages
+        Movement.SwimDecision ascendingStep = Movement.evaluateSwimInputs(
+                true, true, true, true, false, false, false,
+                20, 260, 300, 100, 55.0, 56.0, MovementStatus.RUNNING
+        );
+        assertTrue(ascendingStep.shouldSwim());
+        assertTrue(ascendingStep.forceJump());
+
+        // Descending underwater (playerY > destY + 0.3) drops JUMP cleanly without oscillation
+        Movement.SwimDecision descending = Movement.evaluateSwimInputs(
+                true, true, true, true, true, false, false,
+                20, 260, 300, 100, 58.0, 56.0, MovementStatus.RUNNING
+        );
+        assertTrue(descending.shouldSwim());
+        assertFalse(descending.forceJump());
     }
 
     @Test

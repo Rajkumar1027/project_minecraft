@@ -167,6 +167,10 @@ public interface MovementHelper extends ActionCosts, Helper {
     }
 
     static Ternary canWalkThroughBlockState(BlockState state) {
+        return canWalkThroughBlockState(state, Macaloton.settings().blocksToAvoid.value);
+    }
+
+    static Ternary canWalkThroughBlockState(BlockState state, List<Block> blocksToAvoid) {
         Block block = state.getBlock();
         if (block instanceof AirBlock) {
             return YES;
@@ -180,8 +184,11 @@ public interface MovementHelper extends ActionCosts, Helper {
         if (block == Blocks.POWDER_SNOW) {
             return NO;
         }
-        if (Macaloton.settings().blocksToAvoid.value.contains(block)) {
+        if (blocksToAvoid != null && blocksToAvoid.contains(block)) {
             return NO;
+        }
+        if (isSubmergedPlant(state)) {
+            return YES;
         }
         if (block instanceof DoorBlock) {
             return DoorBlock.isWoodenDoor(state) ? YES : NO;
@@ -218,6 +225,10 @@ public interface MovementHelper extends ActionCosts, Helper {
     static boolean canWalkThroughPosition(BlockStateInterface bsi, int x, int y, int z, BlockState state) {
         Block block = state.getBlock();
 
+        if (isSubmergedPlant(state)) {
+            return true;
+        }
+
         if (block instanceof CarpetBlock) {
             return canWalkOn(bsi, x, y - 1, z);
         }
@@ -248,7 +259,10 @@ public interface MovementHelper extends ActionCosts, Helper {
             }
 
             BlockState up = bsi.get0(x, y + 1, z);
-            if (!up.getFluidState().isEmpty() || up.getBlock() instanceof LilyPadBlock) {
+            if (up.getBlock() instanceof LilyPadBlock) {
+                return false;
+            }
+            if (!up.getFluidState().isEmpty() && !Macaloton.settings().diveMining.value) {
                 return false;
             }
             return fluidState.getType() instanceof WaterFluid;
@@ -260,6 +274,9 @@ public interface MovementHelper extends ActionCosts, Helper {
     static Ternary fullyPassableBlockState(BlockState state) {
         Block block = state.getBlock();
         if (block instanceof AirBlock) { // early return for most common case
+            return YES;
+        }
+        if (isSubmergedPlant(state)) {
             return YES;
         }
         // exceptions - blocks that are isPassable true, but we can't actually jump through
@@ -373,6 +390,9 @@ public interface MovementHelper extends ActionCosts, Helper {
     }
 
     static boolean avoidWalkingInto(BlockState state) {
+        if (isSubmergedPlant(state)) {
+            return false;
+        }
         Block block = state.getBlock();
         return !state.getFluidState().isEmpty()
                 || (block == Blocks.MAGMA_BLOCK && !Macaloton.settings().allowWalkOnMagmaBlocks.value)
@@ -702,8 +722,16 @@ public interface MovementHelper extends ActionCosts, Helper {
      * @param b   the blockstate to mine
      * @param ts  previously calculated ToolSet
      */
+    public static boolean shouldSkipAutoToolForMaintenance(boolean maintenanceActive, boolean autoTool, boolean assumeExternalAutoTool) {
+        return maintenanceActive || !autoTool || assumeExternalAutoTool;
+    }
+
     static void switchToBestToolFor(IPlayerContext ctx, BlockState b, ToolSet ts, boolean preferSilkTouch) {
-        if (Macaloton.settings().autoTool.value && !Macaloton.settings().assumeExternalAutoTool.value) {
+        if (!shouldSkipAutoToolForMaintenance(
+                macaloton.process.MaintenanceProcess.isHotbarLockActive(),
+                Macaloton.settings().autoTool.value,
+                Macaloton.settings().assumeExternalAutoTool.value
+        )) {
             ctx.player().getInventory().setSelectedSlot(ts.getBestSlot(b.getBlock(), preferSilkTouch));
         }
     }

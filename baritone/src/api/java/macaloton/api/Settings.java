@@ -225,6 +225,13 @@ public final class Settings {
     public final Setting<Boolean> allowDownward = new Setting<>(true);
 
     /**
+     * Allow digging straight down a 1x1 shaft when mining/pathing downward.
+     * <p>
+     * When false, downward mining applies a staircase-bias penalty so paths descend in steps instead of 1x1 pits.
+     */
+    public final Setting<Boolean> allowStraightDownMining = new Setting<>(false);
+
+    /**
      * Blocks that Macaloton is allowed to place (as throwaway, for sneak bridging, pillaring, etc.)
      */
     public final Setting<List<Item>> acceptableThrowawayItems = new Setting<>(new ArrayList<>(Arrays.asList(

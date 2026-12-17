@@ -75,6 +75,7 @@ public class CalculationContext {
     public final boolean allowDiagonalDescend;
     public final boolean allowDiagonalAscend;
     public final boolean allowDownward;
+    public final boolean allowStraightDownMining;
     public int minFallHeight;
     public int maxFallHeightNoWater;
     public final int maxFallHeightBucket;
@@ -153,6 +154,7 @@ public class CalculationContext {
         this.allowDiagonalDescend = Macaloton.settings().allowDiagonalDescend.value;
         this.allowDiagonalAscend = Macaloton.settings().allowDiagonalAscend.value;
         this.allowDownward = Macaloton.settings().allowDownward.value;
+        this.allowStraightDownMining = Macaloton.settings().allowStraightDownMining.value;
         this.minFallHeight = 3; // Minimum fall height used by MovementFall
         this.maxFallHeightNoWater = Macaloton.settings().maxFallHeightNoWater.value;
         this.maxFallHeightBucket = Macaloton.settings().maxFallHeightBucket.value;

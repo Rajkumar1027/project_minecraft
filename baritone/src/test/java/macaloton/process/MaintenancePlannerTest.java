@@ -106,4 +106,22 @@ public class MaintenancePlannerTest {
         assertEquals(MaintenancePlanner.Mode.REPAIRING_XP_ORB, MaintenancePlanner.evaluateMode(
                 new MaintenancePlanner.MaintenanceSnapshot(true, true, true, 20, 14, true, true, true, false, true, false)));
     }
+
+    @Test
+    public void rottenFleshOnlyRemainsIdleAndAutoToolRespectsMaintenanceHotbarLock() {
+        // Low food with only unsafe food (hasSafeFood = false) -> stays IDLE (no MAINTENANCE takeover)
+        assertEquals(MaintenancePlanner.Mode.IDLE, MaintenancePlanner.evaluateMode(
+                new MaintenancePlanner.MaintenanceSnapshot(true, true, true, 6, 14, false, false, false, false, false, false)));
+
+        // AutoTool must skip hotbar slot switching while MaintenanceProcess holds the hotbar lock
+        org.junit.Assert.assertTrue(macaloton.pathing.movement.MovementHelper.shouldSkipAutoToolForMaintenance(true, true, false));
+        org.junit.Assert.assertFalse(macaloton.pathing.movement.MovementHelper.shouldSkipAutoToolForMaintenance(false, true, false));
+        org.junit.Assert.assertTrue(macaloton.pathing.movement.MovementHelper.shouldSkipAutoToolForMaintenance(false, false, false));
+        org.junit.Assert.assertTrue(macaloton.pathing.movement.MovementHelper.shouldSkipAutoToolForMaintenance(false, true, true));
+
+        MaintenanceProcess.setHotbarLockActiveForTest(true);
+        org.junit.Assert.assertTrue(MaintenanceProcess.isHotbarLockActive());
+        MaintenanceProcess.setHotbarLockActiveForTest(false);
+        org.junit.Assert.assertFalse(MaintenanceProcess.isHotbarLockActive());
+    }
 }
