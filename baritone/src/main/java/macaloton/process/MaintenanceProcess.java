@@ -58,6 +58,8 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
     private static final double XP_ORB_SCAN_RADIUS = 10.0;
     private static final int MAX_EAT_TICKS = 100;
     private static final int PING_GRACE_TICKS = 14;
+    private static final int EAT_TARGET_FOOD_LEVEL = 18;
+    private static final int RESUME_SETTLE_TICKS = 2;
     private static final int MAX_REPAIR_TICKS = 120;
     private static final int BOTTLE_THROW_COOLDOWN_TICKS = 4;
     private static final long NO_SAFE_FOOD_COOLDOWN_TICKS = 200L;
@@ -110,6 +112,9 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
     private int eatInitialStackCount = 0;
     private int eatTrackedSlot = -1;
     private int eatPingGraceTicks = 0;
+    private int eatSessionStartFood = 0;
+    private MineProcess.ResumeSnapshot savedMineResume = null;
+    private int settleResumeTicks = 0;
     private long tickCounter = 0L;
     private long noFoodCooldownUntilTick = 0L;
     private int lastNoFoodInvHash = 0;
@@ -121,6 +126,19 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
 
     public MaintenancePlanner.Mode getActiveMode() {
         return activeMode;
+    }
+
+    public boolean isMaintainingVisualLock() {
+        return this.activeMode != MaintenancePlanner.Mode.IDLE || this.settleResumeTicks > 0;
+    }
+
+    public void clearSavedResume() {
+        this.savedMineResume = null;
+        this.settleResumeTicks = 0;
+    }
+
+    public MineProcess.ResumeSnapshot getSavedMineResume() {
+        return this.savedMineResume;
     }
 
     public static boolean isHotbarLockActive() {
@@ -135,10 +153,32 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
     public boolean isActive() {
         this.tickCounter++;
         if (ctx.player() == null || ctx.world() == null) {
+            clearSavedResume();
             restoreDisplacedState();
             this.activeMode = MaintenancePlanner.Mode.IDLE;
             hotbarLockActive = false;
             return false;
+        }
+        if (ctx.minecraft() != null && ctx.minecraft().gui != null && ctx.minecraft().gui.screen() != null) {
+            releaseUseKey();
+            if (this.activeMode == MaintenancePlanner.Mode.IDLE) {
+                hotbarLockActive = false;
+                return false;
+            }
+        }
+        if (this.settleResumeTicks > 0) {
+            this.settleResumeTicks--;
+            hotbarLockActive = false;
+            if (this.settleResumeTicks == 0 && this.savedMineResume != null) {
+                MineProcess.ResumeSnapshot resume = this.savedMineResume;
+                this.savedMineResume = null;
+                if (macaloton.getMineProcess() instanceof MineProcess mineProcess) {
+                    mineProcess.resumeFromSnapshot(resume);
+                    logDirect("[Maintenance] Resuming mining: " + resume.describe());
+                }
+                return false;
+            }
+            return true;
         }
         LocalPlayer player = ctx.player();
         boolean hasTask = hasUnderlyingActiveTask();
@@ -170,13 +210,17 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
         int xpBottleSlot = findXpBottleSlot(player.getInventory());
         ExperienceOrb nearestOrb = findNearestXpOrb(player);
 
+        int effectiveEatThreshold = this.activeMode == MaintenancePlanner.Mode.EATING
+                ? Math.max(Macaloton.settings().eatHungerThreshold.value, EAT_TARGET_FOOD_LEVEL - 1)
+                : Macaloton.settings().eatHungerThreshold.value;
+
         MaintenancePlanner.Mode nextMode = MaintenancePlanner.evaluateMode(
                 new MaintenancePlanner.MaintenanceSnapshot(
                         hasTask,
                         safe,
                         Macaloton.settings().autoEatEnabled.value && !inEatTimeoutCooldown,
                         player.getFoodData().getFoodLevel(),
-                        Macaloton.settings().eatHungerThreshold.value,
+                        effectiveEatThreshold,
                         food != null,
                         Macaloton.settings().mendingRepairEnabled.value,
                         damagedMending != null,
@@ -190,32 +234,54 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
             if (nextMode == MaintenancePlanner.Mode.IDLE) {
                 if (this.activeMode != MaintenancePlanner.Mode.IDLE) {
                     String doneAction = this.activeMode == MaintenancePlanner.Mode.EATING ? "EATING_DONE" : "done";
-                    recordHistory("maintenance", doneAction, this.activeMode.name(), 0.5);
+                    recordHistory("maintenance", doneAction, "food=" + this.eatSessionStartFood + "->" + player.getFoodData().getFoodLevel(), 0.5);
+                    if (this.activeMode == MaintenancePlanner.Mode.EATING) {
+                        logDirect("[Maintenance] Eating done (food=" + this.eatSessionStartFood + "->" + player.getFoodData().getFoodLevel() + "/20"
+                                + (this.savedMineResume != null ? ", auto-resuming" : "") + ").");
+                    }
                 }
                 restoreDisplacedState();
+                if (this.savedMineResume != null) {
+                    this.settleResumeTicks = RESUME_SETTLE_TICKS;
+                }
             } else {
                 this.modeTicks = 0;
                 this.throwCooldown = 0;
                 this.eatStarted = false;
                 this.eatPingGraceTicks = 0;
                 this.eatTrackedSlot = -1;
+                this.eatSessionStartFood = player.getFoodData().getFoodLevel();
+                if (this.savedMineResume == null && macaloton.getMineProcess() instanceof MineProcess mineProcess && mineProcess.isActive()) {
+                    this.savedMineResume = mineProcess.captureResumeSnapshot();
+                    mineProcess.onLostControl();
+                }
+                macaloton.getPathingBehavior().suspendForMaintenance();
                 String startAction = nextMode == MaintenancePlanner.Mode.EATING ? "EATING_START" : "start";
-                recordHistory("maintenance", startAction, nextMode.name(), 0.0);
+                recordHistory("maintenance", startAction, nextMode.name() + ",food=" + this.eatSessionStartFood, 0.0);
+                logDirect("[Maintenance] Suspending task for " + nextMode.name() + " (food=" + this.eatSessionStartFood + "/20"
+                        + (this.savedMineResume != null ? ", saved=" + this.savedMineResume.describe() : "") + ").");
             }
             this.activeMode = nextMode;
         }
 
         if (this.activeMode == MaintenancePlanner.Mode.EATING && this.modeTicks >= MAX_EAT_TICKS) {
             recordHistory("maintenance", "EATING_TIMEOUT", "ticks=" + this.modeTicks + ",grace=" + this.eatPingGraceTicks, -0.2);
+            logDirect("[Maintenance] Eating timed out after " + this.modeTicks + " ticks (food=" + player.getFoodData().getFoodLevel() + "/20).");
             this.eatTimeoutCooldownUntilTick = this.tickCounter + 60L;
             restoreDisplacedState();
             this.activeMode = MaintenancePlanner.Mode.IDLE;
+            if (this.savedMineResume != null) {
+                this.settleResumeTicks = RESUME_SETTLE_TICKS;
+            }
         } else if ((this.activeMode == MaintenancePlanner.Mode.REPAIRING_XP_BOTTLE
                 || this.activeMode == MaintenancePlanner.Mode.REPAIRING_XP_ORB)
                 && this.modeTicks >= MAX_REPAIR_TICKS) {
             recordHistory("maintenance", "timeout", "repair", -0.2);
             restoreDisplacedState();
             this.activeMode = MaintenancePlanner.Mode.IDLE;
+            if (this.savedMineResume != null) {
+                this.settleResumeTicks = RESUME_SETTLE_TICKS;
+            }
         }
 
         hotbarLockActive = this.activeMode != MaintenancePlanner.Mode.IDLE;
@@ -239,6 +305,9 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
     }
 
     private boolean hasUnderlyingActiveTask() {
+        if (this.activeMode != MaintenancePlanner.Mode.IDLE || this.savedMineResume != null || this.settleResumeTicks > 0) {
+            return true;
+        }
         if (macaloton.getPathingBehavior().isPathing()) {
             return true;
         }
@@ -332,9 +401,21 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
         this.eatPingGraceTicks = step.nextPingGraceTicks();
 
         if (step.outcome() == EatingOutcome.COMPLETED) {
-            recordHistory("maintenance", "EATING_DONE", "food=" + player.getFoodData().getFoodLevel(), 0.5);
+            if (player.getFoodData().getFoodLevel() < EAT_TARGET_FOOD_LEVEL && findBestSafeFood(inv) != null) {
+                this.eatStarted = false;
+                this.eatInitialFoodLevel = player.getFoodData().getFoodLevel();
+                this.eatInitialStackCount = inv.getItem(hotbarSlot).getCount();
+                this.eatPingGraceTicks = 0;
+                return new PathingCommand(null, PathingCommandType.REQUEST_PAUSE);
+            }
+            recordHistory("maintenance", "EATING_DONE", "food=" + this.eatSessionStartFood + "->" + player.getFoodData().getFoodLevel(), 0.5);
+            logDirect("[Maintenance] Eating done (food=" + this.eatSessionStartFood + "->" + player.getFoodData().getFoodLevel() + "/20"
+                    + (this.savedMineResume != null ? ", auto-resuming" : "") + ").");
             restoreDisplacedState();
             this.activeMode = MaintenancePlanner.Mode.IDLE;
+            if (this.savedMineResume != null) {
+                this.settleResumeTicks = RESUME_SETTLE_TICKS;
+            }
             return new PathingCommand(null, PathingCommandType.DEFER);
         }
 
@@ -485,6 +566,10 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
         this.eatTrackedSlot = -1;
         this.eatPingGraceTicks = 0;
         hotbarLockActive = false;
+        releaseUseKey();
+    }
+
+    private void releaseUseKey() {
         if (ctx.minecraft() != null && ctx.minecraft().options != null) {
             ctx.minecraft().options.keyUse.setDown(false);
         }
@@ -501,7 +586,9 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
     public void onLostControl() {
         if (this.activeMode == MaintenancePlanner.Mode.EATING) {
             recordHistory("maintenance", "EATING_LOST_CONTROL", "ticks=" + this.modeTicks, -0.1);
+            logDirect("[Maintenance] Eating aborted (lost control after " + this.modeTicks + " ticks).");
         }
+        clearSavedResume();
         restoreDisplacedState();
         this.activeMode = MaintenancePlanner.Mode.IDLE;
         hotbarLockActive = false;

@@ -46,9 +46,25 @@ public class MineCommand extends Command {
         while (args.hasAny()) {
             boms.add(args.getDatatypeFor(ForBlockOptionalMeta.INSTANCE));
         }
+        if (macaloton instanceof macaloton.Macaloton impl && impl.getMaintenanceProcess() != null) {
+            impl.getMaintenanceProcess().clearSavedResume();
+        }
         MacalotonAPI.getProvider().getWorldScanner().repack(ctx);
-        logDirect(String.format("Mining %s", boms.toString()));
-        macaloton.getMineProcess().mine(quantity, new BlockOptionalMetaLookup(boms, Macaloton.settings().mineDropsConsiderSilkTouch.value));
+        if (Macaloton.settings().minePriorityMode.value && boms.size() >= 2 && boms.size() <= 3
+                && macaloton.getMineProcess() instanceof macaloton.process.MineProcess mineProcess) {
+            StringBuilder summary = new StringBuilder();
+            for (int i = 0; i < boms.size(); i++) {
+                if (i > 0) {
+                    summary.append(", ");
+                }
+                summary.append("P").append(i + 1).append("=").append(boms.get(i).getBlock().getName().getString());
+            }
+            logDirect("Mining priority targets: " + summary);
+            mineProcess.minePriority(quantity, boms);
+        } else {
+            logDirect(String.format("Mining %s", boms.toString()));
+            macaloton.getMineProcess().mine(quantity, new BlockOptionalMetaLookup(boms, Macaloton.settings().mineDropsConsiderSilkTouch.value));
+        }
     }
 
     @Override

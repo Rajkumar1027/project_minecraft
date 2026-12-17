@@ -54,7 +54,21 @@ import static macaloton.api.pathing.movement.ActionCosts.COST_INF;
  */
 public final class MineProcess extends MacalotonProcessHelper implements IMineProcess {
 
+    public record ResumeSnapshot(
+            int quantity,
+            BlockOptionalMetaLookup filter,
+            List<BlockOptionalMeta> priorityTiers
+    ) {
+        public String describe() {
+            if (priorityTiers != null && !priorityTiers.isEmpty()) {
+                return priorityTiers.stream().map(Object::toString).collect(Collectors.joining(" > "));
+            }
+            return filter == null ? "none" : filter.toString();
+        }
+    }
+
     private BlockOptionalMetaLookup filter;
+    private List<BlockOptionalMeta> priorityTiers = List.of();
     private List<BlockPos> knownOreLocations;
     private List<BlockPos> blacklist; // inaccessible
     private Map<BlockPos, Long> anticipatedDrops;
@@ -71,6 +85,28 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
 
     public BlockOptionalMetaLookup getFilter() {
         return filter;
+    }
+
+    public List<BlockOptionalMeta> getPriorityTiers() {
+        return priorityTiers;
+    }
+
+    public ResumeSnapshot captureResumeSnapshot() {
+        if (this.filter == null) {
+            return null;
+        }
+        return new ResumeSnapshot(this.desiredQuantity, this.filter, List.copyOf(this.priorityTiers));
+    }
+
+    public void resumeFromSnapshot(ResumeSnapshot snapshot) {
+        if (snapshot == null) {
+            return;
+        }
+        if (snapshot.priorityTiers() != null && snapshot.priorityTiers().size() >= 2) {
+            minePriority(snapshot.quantity(), snapshot.priorityTiers());
+        } else {
+            mine(snapshot.quantity(), snapshot.filter());
+        }
     }
 
     @Override
@@ -206,11 +242,18 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
         List<BlockPos> locs = knownOreLocations;
         if (!locs.isEmpty()) {
             CalculationContext context = new CalculationContext(macaloton);
-            List<BlockPos> locs2 = prune(context, new ArrayList<>(locs), filter, Macaloton.settings().mineMaxOreLocationsCount.value, blacklist, droppedItemsScan());
-            // can't reassign locs, gotta make a new var locs2, because we use it in a lambda right here, and variables you use in a lambda must be effectively final
-            Goal goal = new GoalComposite(locs2.stream().map(loc -> coalesce(loc, locs2, context)).toArray(Goal[]::new));
+            List<BlockPos> dropped = droppedItemsScan();
+            List<BlockPos> locs2 = prune(context, new ArrayList<>(locs), filter, Macaloton.settings().mineMaxOreLocationsCount.value, blacklist, dropped);
             knownOreLocations = locs2;
-            return new PathingCommand(goal, legit ? PathingCommandType.FORCE_REVALIDATE_GOAL_AND_PATH : PathingCommandType.REVALIDATE_GOAL_AND_PATH);
+            List<BlockPos> goalLocs = locs2;
+            if (this.priorityTiers.size() >= 2 && Macaloton.settings().minePriorityMode.value) {
+                goalLocs = filterByPriorityTiers(context, locs2, dropped);
+            }
+            if (!goalLocs.isEmpty()) {
+                final List<BlockPos> targetLocs = goalLocs;
+                Goal goal = new GoalComposite(targetLocs.stream().map(loc -> coalesce(loc, targetLocs, context)).toArray(Goal[]::new));
+                return new PathingCommand(goal, legit ? PathingCommandType.FORCE_REVALIDATE_GOAL_AND_PATH : PathingCommandType.REVALIDATE_GOAL_AND_PATH);
+            }
         }
         // we don't know any ore locations at the moment
         if (!legit && !Macaloton.settings().exploreForBlocks.value) {
@@ -613,11 +656,105 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
         return new BlockOptionalMetaLookup(expanded.toArray(new BlockOptionalMeta[0]));
     }
 
+    private List<BlockPos> filterByPriorityTiers(CalculationContext context, List<BlockPos> locs, List<BlockPos> dropped) {
+        List<BlockPos> p1Locs = new ArrayList<>();
+        List<BlockPos> p2Locs = new ArrayList<>();
+        List<BlockPos> p3Locs = new ArrayList<>();
+        BlockOptionalMeta p1 = this.priorityTiers.get(0);
+        BlockOptionalMeta p2 = this.priorityTiers.size() > 1 ? this.priorityTiers.get(1) : null;
+        BlockOptionalMeta p3 = this.priorityTiers.size() > 2 ? this.priorityTiers.get(2) : null;
+
+        for (BlockPos pos : locs) {
+            if (dropped.contains(pos)) {
+                p1Locs.add(pos);
+                continue;
+            }
+            BlockState state = context.get(pos.getX(), pos.getY(), pos.getZ());
+            if (p1 != null && p1.matches(state)) {
+                p1Locs.add(pos);
+            } else if (p2 != null && p2.matches(state)) {
+                p2Locs.add(pos);
+            } else if (p3 != null && p3.matches(state)) {
+                p3Locs.add(pos);
+            }
+        }
+        return selectPriorityTargets(
+                p1Locs,
+                p2Locs,
+                p3Locs,
+                ctx.playerFeet(),
+                Macaloton.settings().mineOpportunisticRadius.value
+        );
+    }
+
+    public static List<BlockPos> selectPriorityTargets(
+            List<BlockPos> p1Locs,
+            List<BlockPos> p2Locs,
+            List<BlockPos> p3Locs,
+            BlockPos playerPos,
+            int opportunisticRadius
+    ) {
+        if (p1Locs != null && !p1Locs.isEmpty()) {
+            return p1Locs;
+        }
+        int radius = Math.max(0, opportunisticRadius);
+        double radiusSq = (double) radius * (double) radius;
+        if (p2Locs != null && !p2Locs.isEmpty() && playerPos != null) {
+            List<BlockPos> nearbyP2 = p2Locs.stream()
+                    .filter(pos -> pos.distSqr(playerPos) <= radiusSq)
+                    .sorted(Comparator.comparingDouble(playerPos::distSqr))
+                    .collect(Collectors.toList());
+            if (!nearbyP2.isEmpty()) {
+                return nearbyP2;
+            }
+        }
+        if (p3Locs != null && !p3Locs.isEmpty() && playerPos != null) {
+            List<BlockPos> nearbyP3 = p3Locs.stream()
+                    .filter(pos -> pos.distSqr(playerPos) <= radiusSq)
+                    .sorted(Comparator.comparingDouble(playerPos::distSqr))
+                    .collect(Collectors.toList());
+            if (!nearbyP3.isEmpty()) {
+                return nearbyP3;
+            }
+        }
+        return List.of();
+    }
+
+    public void minePriority(int quantity, List<BlockOptionalMeta> tiers) {
+        if (tiers == null || tiers.isEmpty()) {
+            mine(quantity, (BlockOptionalMetaLookup) null);
+            return;
+        }
+        List<BlockOptionalMeta> distinct = new ArrayList<>();
+        for (BlockOptionalMeta bom : tiers) {
+            if (bom != null && !distinct.contains(bom)) {
+                distinct.add(bom);
+                if (distinct.size() == 3) {
+                    break;
+                }
+            }
+        }
+        if (distinct.size() < 2) {
+            mine(quantity, new BlockOptionalMetaLookup(distinct, Macaloton.settings().mineDropsConsiderSilkTouch.value));
+            return;
+        }
+        this.priorityTiers = List.copyOf(distinct);
+        mineInternal(quantity, new BlockOptionalMetaLookup(distinct, Macaloton.settings().mineDropsConsiderSilkTouch.value), false);
+    }
+
     @Override
     public void mine(int quantity, BlockOptionalMetaLookup filter) {
+        mineInternal(quantity, filter, true);
+    }
+
+    private void mineInternal(int quantity, BlockOptionalMetaLookup filter, boolean clearPriorityTiers) {
+        if (clearPriorityTiers) {
+            this.priorityTiers = List.of();
+        }
         this.filter = expandFilterForKelp(filter);
         if (this.filterFilter() == null) {
             this.filter = null;
+            this.priorityTiers = List.of();
         }
         this.desiredQuantity = quantity;
         this.knownOreLocations = new ArrayList<>();

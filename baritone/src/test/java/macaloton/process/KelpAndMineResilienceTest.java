@@ -77,4 +77,54 @@ public class KelpAndMineResilienceTest {
         assertFalse(MovementHelper.isSubmergedPlant(Blocks.WATER.defaultBlockState()));
         assertFalse(MovementHelper.isSubmergedPlant(null));
     }
+
+    @Test
+    public void selectsThreeTierPriorityTargetsWithOpportunisticRadius() {
+        BlockPos player = new BlockPos(0, -54, 0);
+        BlockPos farP1 = new BlockPos(20, -54, 0);
+        BlockPos closeP2 = new BlockPos(3, -54, 0);
+        BlockPos closeP3 = new BlockPos(2, -54, 0);
+        BlockPos outsideP2 = new BlockPos(12, -54, 0);
+        BlockPos outsideP3 = new BlockPos(15, -54, 0);
+
+        // 1. Any P1 target overrides closer P2/P3
+        java.util.List<BlockPos> pickedP1 = MineProcess.selectPriorityTargets(
+                java.util.List.of(farP1),
+                java.util.List.of(closeP2),
+                java.util.List.of(closeP3),
+                player,
+                8
+        );
+        assertEquals(java.util.List.of(farP1), pickedP1);
+
+        // 2. When no P1 is known, P2 within radius beats closer P3
+        java.util.List<BlockPos> pickedP2 = MineProcess.selectPriorityTargets(
+                java.util.List.of(),
+                java.util.List.of(closeP2, outsideP2),
+                java.util.List.of(closeP3),
+                player,
+                8
+        );
+        assertEquals(java.util.List.of(closeP2), pickedP2);
+
+        // 3. When P1 and nearby P2 are absent, P3 within radius is picked
+        java.util.List<BlockPos> pickedP3 = MineProcess.selectPriorityTargets(
+                java.util.List.of(),
+                java.util.List.of(outsideP2),
+                java.util.List.of(closeP3, outsideP3),
+                player,
+                8
+        );
+        assertEquals(java.util.List.of(closeP3), pickedP3);
+
+        // 4. Outside radius, P2/P3 are ignored so MineProcess continues hunting P1
+        java.util.List<BlockPos> noneInRange = MineProcess.selectPriorityTargets(
+                java.util.List.of(),
+                java.util.List.of(outsideP2),
+                java.util.List.of(outsideP3),
+                player,
+                8
+        );
+        assertTrue(noneInRange.isEmpty());
+    }
 }

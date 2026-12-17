@@ -171,6 +171,9 @@ public class MacalotonRuntime {
         if (this.shopNavigator != null && this.shopNavigator.isActive()) {
             return MacalotonBotState.MAINTENANCE;
         }
+        if (this.macaloton.getMaintenanceProcess() != null && this.macaloton.getMaintenanceProcess().isMaintainingVisualLock()) {
+            return MacalotonBotState.MAINTENANCE;
+        }
         Optional<IMacalotonProcess> active = this.macaloton.getPathingControlManager().mostRecentInControl();
         if (active.isEmpty() && !this.macaloton.getPathingBehavior().isPathing()) {
             return MacalotonBotState.IDLE;
@@ -398,6 +401,7 @@ public class MacalotonRuntime {
             this.ordersNavigator.abortOnKillSwitch(this.mc);
         }
         if (this.macaloton.getMaintenanceProcess() != null) {
+            this.macaloton.getMaintenanceProcess().clearSavedResume();
             this.macaloton.getMaintenanceProcess().restoreDisplacedState();
         }
         this.macaloton.getPathingBehavior().cancelEverything();

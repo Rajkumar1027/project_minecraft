@@ -341,6 +341,17 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior,
         return doIt;
     }
 
+    /**
+     * Suspends active pathing, goal, and movement/mining inputs for isolated MaintenanceProcess execution
+     * without invoking {@link MaintenanceProcess#onLostControl()}.
+     */
+    public void suspendForMaintenance() {
+        secretInternalSetGoal(null);
+        secretInternalSegmentCancel();
+        macaloton.getInputOverrideHandler().clearAllKeys();
+        macaloton.getInputOverrideHandler().getBlockBreakHelper().stopBreakingBlock();
+    }
+
     public boolean calcFailedLastTick() { // NOT exposed on public api
         return calcFailedLastTick;
     }

@@ -232,6 +232,17 @@ public final class Settings {
     public final Setting<Boolean> allowStraightDownMining = new Setting<>(false);
 
     /**
+     * When true and 2-3 blocks are passed to #mine, treat the first as P1 (primary goal) and the
+     * remaining 1-2 as P2/P3 opportunistic targets within {@link #mineOpportunisticRadius}.
+     */
+    public final Setting<Boolean> minePriorityMode = new Setting<>(true);
+
+    /**
+     * Maximum distance (in blocks) from the player to detour for a P2 or P3 block while hunting P1.
+     */
+    public final Setting<Integer> mineOpportunisticRadius = new Setting<>(8);
+
+    /**
      * Blocks that Macaloton is allowed to place (as throwaway, for sneak bridging, pillaring, etc.)
      */
     public final Setting<List<Item>> acceptableThrowawayItems = new Setting<>(new ArrayList<>(Arrays.asList(

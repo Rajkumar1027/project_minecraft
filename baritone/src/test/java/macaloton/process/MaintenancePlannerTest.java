@@ -163,5 +163,20 @@ public class MaintenancePlannerTest {
         MaintenanceProcess.EatingStepState doneByFood = MaintenanceProcess.evaluateEatingStep(
                 true, false, 20, 14, 9, 9, 2);
         assertEquals(MaintenanceProcess.EatingOutcome.COMPLETED, doneByFood.outcome());
+
+        // ResumeSnapshot preserves all 3 priority tiers in order
+        macaloton.api.utils.BlockOptionalMeta p1 = new macaloton.api.utils.BlockOptionalMeta(net.minecraft.world.level.block.Blocks.DEEPSLATE_DIAMOND_ORE);
+        macaloton.api.utils.BlockOptionalMeta p2 = new macaloton.api.utils.BlockOptionalMeta(net.minecraft.world.level.block.Blocks.DEEPSLATE_REDSTONE_ORE);
+        macaloton.api.utils.BlockOptionalMeta p3 = new macaloton.api.utils.BlockOptionalMeta(net.minecraft.world.level.block.Blocks.DEEPSLATE_GOLD_ORE);
+        MineProcess.ResumeSnapshot snapshot = new MineProcess.ResumeSnapshot(
+                0,
+                new macaloton.api.utils.BlockOptionalMetaLookup(p1, p2, p3),
+                List.of(p1, p2, p3)
+        );
+        assertEquals(3, snapshot.priorityTiers().size());
+        assertEquals(p1, snapshot.priorityTiers().get(0));
+        assertEquals(p2, snapshot.priorityTiers().get(1));
+        assertEquals(p3, snapshot.priorityTiers().get(2));
+        org.junit.Assert.assertTrue(snapshot.describe().contains(" > "));
     }
 }
