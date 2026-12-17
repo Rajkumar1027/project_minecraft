@@ -208,4 +208,39 @@ public class SwimAndBreathTest {
         double submergedTarget = Movement.computeWaterlineTargetY(63.0, 55.0, 55, 55, true, true);
         assertTrue("Expected submerged target near destY (55.15), got " + submergedTarget, submergedTarget < 56.0);
     }
+
+    @Test
+    public void overhangDivingDirectionAwareStallAndFloodedCaveWaterDescent() {
+        // Overhang / downward dive detection
+        assertTrue(Movement.isDivingOrUnderOverhang(60, 59, true, false));
+        assertTrue(Movement.isDivingOrUnderOverhang(60, 60, true, true));
+        assertFalse(Movement.isDivingOrUnderOverhang(60, 61, true, false));
+        assertEquals(70.0f, Movement.computeOverhangDivePitch(70.0f), 0.01f);
+        assertEquals(20.0f, Movement.computeOverhangDivePitch(5.0f), 0.01f);
+        assertEquals(82.0f, Movement.computeOverhangDivePitch(88.0f), 0.01f);
+
+        // Direction-aware UnderwaterStallTracker: downward/ceiling -> JUMP=false, downward pitch + sprint + forward
+        Movement.StallRecoveryAction divingStall = Movement.computeUnderwaterStallAction(90.0f, 50.0f, 60, 59, false);
+        assertFalse(divingStall.forceJump());
+        assertTrue(divingStall.forceSprint());
+        assertTrue(divingStall.forceForward());
+        assertEquals(50.0f, divingStall.pitch(), 0.01f);
+
+        Movement.StallRecoveryAction ceilingStall = Movement.computeUnderwaterStallAction(90.0f, 10.0f, 60, 60, true);
+        assertFalse(ceilingStall.forceJump());
+        assertTrue(ceilingStall.forceSprint());
+        assertTrue(ceilingStall.forceForward());
+        assertEquals(40.0f, ceilingStall.pitch(), 0.01f);
+
+        // Ascending with open headroom -> upward lift (JUMP=true, pitch=-35)
+        Movement.StallRecoveryAction ascendStall = Movement.computeUnderwaterStallAction(90.0f, -10.0f, 60, 61, false);
+        assertTrue(ascendStall.forceJump());
+        assertEquals(-35.0f, ascendStall.pitch(), 0.01f);
+
+        // Flooded-cave open water descent (no solid floor right below)
+        assertTrue(macaloton.pathing.movement.movements.MovementDownward.canDescendThroughWater(true, false, true, true));
+        assertFalse(macaloton.pathing.movement.movements.MovementDownward.canDescendThroughWater(true, true, true, true));
+        assertFalse(macaloton.pathing.movement.movements.MovementDownward.canDescendThroughWater(false, false, true, true));
+        assertFalse(macaloton.pathing.movement.movements.MovementDownward.canDescendThroughWater(true, false, true, false));
+    }
 }

@@ -179,6 +179,10 @@ public class ExecutionControlCommands {
                 if (paused[0]) {
                     paused[0] = false;
                 }
+                if (macaloton instanceof macaloton.Macaloton impl && impl.getMaintenanceProcess() != null) {
+                    impl.getMaintenanceProcess().clearSavedResume();
+                    impl.getMaintenanceProcess().restoreDisplacedState();
+                }
                 macaloton.getPathingBehavior().cancelEverything();
                 logDirect("ok canceled");
             }

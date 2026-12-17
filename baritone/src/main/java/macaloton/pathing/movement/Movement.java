@@ -130,6 +130,54 @@ public abstract class Movement implements IMovement, MovementHelper {
         }
     }
 
+    public record StallRecoveryAction(
+            float yaw,
+            float pitch,
+            boolean forceJump,
+            boolean forceSprint,
+            boolean forceForward
+    ) {
+    }
+
+    public static StallRecoveryAction computeUnderwaterStallAction(
+            float waypointYaw,
+            float rawPitchToDest,
+            int srcY,
+            int destY,
+            boolean solidCeilingOverhead
+    ) {
+        if (destY < srcY || solidCeilingOverhead) {
+            float divePitch = Math.max(40.0f, Math.min(65.0f, rawPitchToDest));
+            return new StallRecoveryAction(waypointYaw, divePitch, false, true, true);
+        }
+        return new StallRecoveryAction(waypointYaw, -35.0f, true, true, true);
+    }
+
+    public static boolean hasSolidCeilingAbove(BlockStateInterface bsi, int x, int y, int z) {
+        if (bsi == null) {
+            return false;
+        }
+        net.minecraft.world.level.block.state.BlockState headAbove = bsi.get0(x, y + 2, z);
+        if (headAbove != null && !MovementHelper.isWater(headAbove) && !MovementHelper.isSubmergedPlant(headAbove)
+                && !MovementHelper.canWalkThrough(bsi, x, y + 2, z, headAbove)) {
+            return true;
+        }
+        return false;
+    }
+
+    public static boolean isDivingOrUnderOverhang(
+            int srcY,
+            int destY,
+            boolean underWater,
+            boolean solidCeilingOverhead
+    ) {
+        return destY < srcY || (solidCeilingOverhead && destY <= srcY && underWater);
+    }
+
+    public static float computeOverhangDivePitch(float rawPitchToDest) {
+        return Math.max(20.0f, Math.min(82.0f, rawPitchToDest));
+    }
+
     public static boolean shouldSuppressStallTracker(boolean prepping, boolean clickLeftForced, boolean hittingBlock) {
         return prepping || clickLeftForced || hittingBlock;
     }
@@ -282,14 +330,36 @@ public abstract class Movement implements IMovement, MovementHelper {
                     ctx.player().position().y,
                     dest.y,
                     currentState.getStatus());
-            if (swim.shouldSwim() && !activelyBreaking) {
+            boolean solidCeilingOverhead = hasSolidCeilingAbove(
+                    new BlockStateInterface(ctx),
+                    ctx.playerFeet().x,
+                    ctx.playerFeet().y,
+                    ctx.playerFeet().z);
+            boolean divingOrOverhang = isDivingOrUnderOverhang(
+                    src.y,
+                    dest.y,
+                    ctx.player().isUnderWater(),
+                    solidCeilingOverhead);
+            if (divingOrOverhang && !activelyBreaking && ctx.player().isInWater()) {
+                currentState.setInput(Input.JUMP, false);
+                currentState.setInput(Input.SPRINT, true);
+                currentState.setInput(Input.MOVE_FORWARD, true);
+                ctx.player().setSprinting(true);
+                if (!currentState.getTarget().hasToForceRotations()) {
+                    Rotation toDest = RotationUtils.calcRotationFromVec3d(
+                            ctx.playerHead(),
+                            new net.minecraft.world.phys.Vec3(dest.x + 0.5, dest.y + 0.4, dest.z + 0.5),
+                            ctx.playerRotations());
+                    float divePitch = computeOverhangDivePitch(toDest.getPitch());
+                    currentState.setTarget(new MovementState.MovementTarget(new Rotation(toDest.getYaw(), divePitch), false));
+                }
+            } else if (swim.shouldSwim() && !activelyBreaking) {
                 currentState.setInput(Input.SPRINT, true);
                 ctx.player().setSprinting(true);
                 if (swim.applyWaterlinePitch() && !currentState.getTarget().hasToForceRotations()) {
-                    holdWaterline();
+                    holdWaterline(swim.forceJump());
                     preTurnIntoTheBend();
-                }
-                if (swim.forceJump()) {
+                } else if (swim.forceJump()) {
                     currentState.setInput(Input.JUMP, true);
                 }
             } else {
@@ -317,9 +387,20 @@ public abstract class Movement implements IMovement, MovementHelper {
                         ctx.playerHead(),
                         VecUtils.getBlockPosCenter(dest),
                         ctx.playerRotations());
-                currentState
-                        .setTarget(new MovementState.MovementTarget(new Rotation(centerRot.getYaw(), -35.0f), false));
-                currentState.setInput(Input.JUMP, true);
+                StallRecoveryAction stallAction = computeUnderwaterStallAction(
+                        centerRot.getYaw(),
+                        centerRot.getPitch(),
+                        src.y,
+                        dest.y,
+                        solidCeilingOverhead);
+                currentState.setTarget(
+                        new MovementState.MovementTarget(new Rotation(stallAction.yaw(), stallAction.pitch()), false));
+                currentState.setInput(Input.JUMP, stallAction.forceJump());
+                currentState.setInput(Input.SPRINT, stallAction.forceSprint());
+                currentState.setInput(Input.MOVE_FORWARD, stallAction.forceForward());
+                if (stallAction.forceSprint()) {
+                    ctx.player().setSprinting(true);
+                }
             }
         } else {
             this.underwaterStallTracker.reset();
@@ -473,7 +554,7 @@ public abstract class Movement implements IMovement, MovementHelper {
         return targetY;
     }
 
-    private void holdWaterline() {
+    private void holdWaterline(boolean allowJump) {
         double feetY = ctx.player().position().y;
         double surfaceY = feetY + ctx.player().getFluidHeight(FluidTags.WATER);
         // the waterline, unless the movement is taking us higher (climbing out onto
@@ -511,7 +592,7 @@ public abstract class Movement implements IMovement, MovementHelper {
             currentState.getTarget().getRotation().ifPresent(rotation -> currentState
                     .setTarget(new MovementState.MovementTarget(rotation.withPitch(swimPitch), false)));
         }
-        currentState.setInput(Input.JUMP, true);
+        currentState.setInput(Input.JUMP, allowJump);
     }
 
     /**

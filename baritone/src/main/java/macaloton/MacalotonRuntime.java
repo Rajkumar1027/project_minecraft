@@ -344,6 +344,7 @@ public class MacalotonRuntime {
                 this.ordersNavigator.abortOnKillSwitch(this.mc);
             }
             if (this.macaloton.getMaintenanceProcess() != null) {
+                this.macaloton.getMaintenanceProcess().clearSavedResume();
                 this.macaloton.getMaintenanceProcess().restoreDisplacedState();
             }
             LocalPlayer player = this.mc.player;

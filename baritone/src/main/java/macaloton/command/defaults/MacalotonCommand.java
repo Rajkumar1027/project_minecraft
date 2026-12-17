@@ -142,6 +142,10 @@ public class MacalotonCommand extends Command {
                 if (this.macaloton instanceof Macaloton impl) {
                     impl.getMacalotonRuntime().triggerKillSwitch();
                 } else {
+                    if (this.macaloton instanceof macaloton.Macaloton impl2 && impl2.getMaintenanceProcess() != null) {
+                        impl2.getMaintenanceProcess().clearSavedResume();
+                        impl2.getMaintenanceProcess().restoreDisplacedState();
+                    }
                     this.macaloton.getPathingBehavior().cancelEverything();
                 }
                 logDirect("Macaloton stopped active processes and inputs.");

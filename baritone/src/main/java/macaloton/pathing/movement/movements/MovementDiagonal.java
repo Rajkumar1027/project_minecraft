@@ -138,9 +138,16 @@ public class MovementDiagonal extends Movement {
             boolean standingOnABlock = MovementHelper.mustBeSolidToWalkOn(context, x, y - 1, z, fromDown);
             frostWalker = standingOnABlock && MovementHelper.canUseFrostWalker(context, destWalkOn);
             if (!frostWalker && !MovementHelper.canWalkOn(context, destX, y - 1, destZ, destWalkOn)) {
-                descend = true;
-                if (!context.allowDiagonalDescend || !MovementHelper.canWalkOn(context, destX, y - 2, destZ) || !MovementHelper.canWalkThrough(context, destX, y - 1, destZ, destWalkOn)) {
-                    return;
+                boolean midWaterSwim = MovementDownward.canDescendThroughWater(
+                        context.diveMining,
+                        context.assumeWalkOnWater,
+                        MovementHelper.isWater(destInto),
+                        MovementHelper.isWater(destWalkOn));
+                if (!midWaterSwim) {
+                    descend = true;
+                    if (!context.allowDiagonalDescend || !MovementHelper.canWalkOn(context, destX, y - 2, destZ) || !MovementHelper.canWalkThrough(context, destX, y - 1, destZ, destWalkOn)) {
+                        return;
+                    }
                 }
             }
             frostWalker &= !context.assumeWalkOnWater; // do this after checking for descends because jesus can't prevent the water from freezing, it just prevents us from relying on the water freezing

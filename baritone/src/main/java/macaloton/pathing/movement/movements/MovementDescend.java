@@ -109,6 +109,17 @@ public class MovementDescend extends Movement {
         //C, D, etc determine the length of the fall
 
         BlockState below = context.get(destX, y - 2, destZ);
+        if (MovementDownward.canDescendThroughWater(
+                context.diveMining,
+                context.assumeWalkOnWater,
+                MovementHelper.isWater(destDown),
+                MovementHelper.isWater(below))) {
+            res.x = destX;
+            res.y = y - 1;
+            res.z = destZ;
+            res.cost = totalCost + context.waterWalkSpeed;
+            return;
+        }
         if (!MovementHelper.canWalkOn(context, destX, y - 2, destZ, below)) {
             dynamicFallCost(context, x, y, z, destX, destZ, totalCost, below, res);
             return;

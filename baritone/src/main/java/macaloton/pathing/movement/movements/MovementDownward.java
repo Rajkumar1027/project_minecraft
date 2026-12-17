@@ -61,14 +61,31 @@ public class MovementDownward extends Movement {
         return breakTicks + Math.max(50.0, breakTicks * 3.0);
     }
 
+    public static boolean canDescendThroughWater(
+            boolean diveMining,
+            boolean assumeWalkOnWater,
+            boolean downIsWater,
+            boolean belowIsWater
+    ) {
+        return diveMining && !assumeWalkOnWater && downIsWater && belowIsWater;
+    }
+
     public static double cost(CalculationContext context, int x, int y, int z) {
         if (!context.allowDownward) {
             return COST_INF;
         }
-        if (!MovementHelper.canWalkOn(context, x, y - 2, z)) {
+        BlockState down = context.get(x, y - 1, z);
+        BlockState below = context.get(x, y - 2, z);
+        if (canDescendThroughWater(
+                context.diveMining,
+                context.assumeWalkOnWater,
+                MovementHelper.isWater(down),
+                MovementHelper.isWater(below))) {
+            return context.waterWalkSpeed;
+        }
+        if (!MovementHelper.canWalkOn(context, x, y - 2, z, below)) {
             return COST_INF;
         }
-        BlockState down = context.get(x, y - 1, z);
         Block downBlock = down.getBlock();
         if (downBlock == Blocks.LADDER || downBlock == Blocks.VINE) {
             return LADDER_DOWN_ONE_COST;

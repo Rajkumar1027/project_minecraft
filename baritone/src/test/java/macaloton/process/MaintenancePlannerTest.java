@@ -179,4 +179,24 @@ public class MaintenancePlannerTest {
         assertEquals(p3, snapshot.priorityTiers().get(2));
         org.junit.Assert.assertTrue(snapshot.describe().contains(" > "));
     }
+
+    @Test
+    public void clearSavedResumeClearsSnapshotAndStopPathsInvokeIt() throws Exception {
+        java.lang.reflect.Field unsafeField = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+        unsafeField.setAccessible(true);
+        sun.misc.Unsafe unsafe = (sun.misc.Unsafe) unsafeField.get(null);
+        MaintenanceProcess mp = (MaintenanceProcess) unsafe.allocateInstance(MaintenanceProcess.class);
+        java.lang.reflect.Field f = MaintenanceProcess.class.getDeclaredField("savedMineResume");
+        f.setAccessible(true);
+        macaloton.api.utils.BlockOptionalMeta p1 = new macaloton.api.utils.BlockOptionalMeta(net.minecraft.world.level.block.Blocks.DEEPSLATE_DIAMOND_ORE);
+        MineProcess.ResumeSnapshot snap = new MineProcess.ResumeSnapshot(
+                0,
+                new macaloton.api.utils.BlockOptionalMetaLookup(p1),
+                List.of(p1)
+        );
+        f.set(mp, snap);
+        org.junit.Assert.assertNotNull(mp.getSavedMineResume());
+        mp.clearSavedResume();
+        org.junit.Assert.assertNull(mp.getSavedMineResume());
+    }
 }

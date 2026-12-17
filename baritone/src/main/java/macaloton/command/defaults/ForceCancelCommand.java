@@ -36,6 +36,10 @@ public class ForceCancelCommand extends Command {
     @Override
     public void execute(String label, IArgConsumer args) throws CommandException {
         args.requireMax(0);
+        if (macaloton instanceof macaloton.Macaloton impl && impl.getMaintenanceProcess() != null) {
+            impl.getMaintenanceProcess().clearSavedResume();
+            impl.getMaintenanceProcess().restoreDisplacedState();
+        }
         IPathingBehavior pathingBehavior = macaloton.getPathingBehavior();
         pathingBehavior.cancelEverything();
         pathingBehavior.forceCancel();
