@@ -79,6 +79,7 @@
 -keepnames class macaloton.process.MaintenanceProcess { <methods>; }
 -keepnames class macaloton.process.MaintenanceProcess$* { <methods>; }
 -keepnames class macaloton.process.MaintenancePlanner { <methods>; }
+-keepnames class macaloton.process.JunkDropPlanner { <methods>; }
 -keepnames class macaloton.process.MineProcess { <methods>; }
 -keepnames class macaloton.process.MineProcess$ResumeSnapshot { <methods>; }
 -keepnames class macaloton.pathing.movement.MovementHelper { <methods>; }

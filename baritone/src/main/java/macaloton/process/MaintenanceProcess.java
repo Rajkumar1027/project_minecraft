@@ -58,12 +58,18 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
     private static final double XP_ORB_SCAN_RADIUS = 10.0;
     private static final int MAX_EAT_TICKS = 110;
     private static final int PING_GRACE_TICKS = 12;
+    private static final int EAT_RETRY_INTERVAL_TICKS = 10;
+    private static final int MAX_EAT_ATTEMPTS = 6;
     private static final int EAT_INIT_SETTLE_TICKS = 2;
     private static final int EAT_TARGET_FOOD_LEVEL = 18;
     private static final int RESUME_SETTLE_TICKS = 2;
     private static final int MAX_REPAIR_TICKS = 120;
     private static final int BOTTLE_THROW_COOLDOWN_TICKS = 4;
     private static final long NO_SAFE_FOOD_COOLDOWN_TICKS = 200L;
+    private static final long EAT_TIMEOUT_COOLDOWN_TICKS = 140L;
+    private static final long MENDING_DIAG_COOLDOWN_TICKS = 200L;
+    private static final int JUNK_DROP_COOLDOWN_TICKS = 10;
+    private static final long JUNK_DROP_IGNORE_TICKS = 200L;
 
     private static volatile boolean hotbarLockActive = false;
 
@@ -115,6 +121,7 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
     private int eatPingGraceTicks = 0;
     private int eatSessionStartFood = 0;
     private int eatUseAttempts = 0;
+    private int eatLastAttemptTick = -100;
     private int eatSettleTicks = 0;
     private String eatTrackedItemId = "";
     private MineProcess.ResumeSnapshot savedMineResume = null;
@@ -123,6 +130,14 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
     private long noFoodCooldownUntilTick = 0L;
     private int lastNoFoodInvHash = 0;
     private long eatTimeoutCooldownUntilTick = 0L;
+    private int eatTimeoutFoodLevel = -1;
+    private int eatTimeoutInvHash = 0;
+    private long mendingDiagCooldownUntilTick = 0L;
+    private String repairTrackedToolName = "";
+    private int repairStartDurability = 0;
+    private int repairMaxDurability = 0;
+    private long junkDropCooldownUntilTick = 0L;
+    private final java.util.Map<String, Long> recentlyDroppedJunkUntilTick = new java.util.HashMap<>();
 
     public MaintenanceProcess(Macaloton macaloton) {
         super(macaloton);
@@ -190,6 +205,10 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
 
         int invHash = computeInventoryFoodSignature(player.getInventory());
         boolean inNoFoodCooldown = this.tickCounter < this.noFoodCooldownUntilTick && invHash == this.lastNoFoodInvHash;
+        if (this.tickCounter < this.eatTimeoutCooldownUntilTick
+                && (player.getFoodData().getFoodLevel() != this.eatTimeoutFoodLevel || invHash != this.eatTimeoutInvHash)) {
+            this.eatTimeoutCooldownUntilTick = 0L;
+        }
         boolean inEatTimeoutCooldown = this.tickCounter < this.eatTimeoutCooldownUntilTick;
 
         MaintenancePlanner.FoodSlotCandidate food = (inNoFoodCooldown || inEatTimeoutCooldown)
@@ -213,6 +232,27 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
         );
         int xpBottleSlot = findXpBottleSlot(player.getInventory());
         ExperienceOrb nearestOrb = findNearestXpOrb(player);
+        int xpBottleCount = countXpBottles(player.getInventory());
+
+        if (Macaloton.settings().mendingRepairEnabled.value
+                && damagedMending != null
+                && this.activeMode == MaintenancePlanner.Mode.IDLE
+                && xpBottleSlot < 0
+                && nearestOrb == null
+                && this.tickCounter >= this.mendingDiagCooldownUntilTick) {
+            this.mendingDiagCooldownUntilTick = this.tickCounter + MENDING_DIAG_COOLDOWN_TICKS;
+            boolean shopEnabled = macaloton.getMacalotonRuntime() != null
+                    && macaloton.getMacalotonRuntime().getConfigManager().getConfig().isShopEffective();
+            logDirect(String.format(
+                    "[Maintenance] Mending needed for %s (%d/%d, xpBottles=%d, shop=%s, safe=%s).",
+                    damagedMending.itemId(),
+                    damagedMending.remainingDurability(),
+                    damagedMending.maxDamage(),
+                    xpBottleCount,
+                    shopEnabled ? "enabled" : "disabled",
+                    safe
+            ));
+        }
 
         int effectiveEatThreshold = this.activeMode == MaintenancePlanner.Mode.EATING
                 ? Math.max(Macaloton.settings().eatHungerThreshold.value, EAT_TARGET_FOOD_LEVEL - 1)
@@ -242,6 +282,15 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
                     if (this.activeMode == MaintenancePlanner.Mode.EATING) {
                         logDirect("[Maintenance] Eating done (food=" + this.eatSessionStartFood + "->" + player.getFoodData().getFoodLevel() + "/20"
                                 + (this.savedMineResume != null ? ", auto-resuming" : "") + ").");
+                    } else if (this.activeMode == MaintenancePlanner.Mode.REPAIRING_XP_BOTTLE
+                            || this.activeMode == MaintenancePlanner.Mode.REPAIRING_XP_ORB) {
+                        logDirect(String.format(
+                                "[Maintenance] Repaired %s (%d->%d/%d, offhand restored).",
+                                this.repairTrackedToolName,
+                                this.repairStartDurability,
+                                findCurrentDurability(invSummary.toolsAndArmor(), this.repairTrackedToolName, this.repairMaxDurability),
+                                this.repairMaxDurability
+                        ));
                     }
                 }
                 restoreDisplacedState();
@@ -255,6 +304,7 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
                 this.eatPingGraceTicks = 0;
                 this.eatTrackedSlot = -1;
                 this.eatUseAttempts = 0;
+                this.eatLastAttemptTick = -100;
                 this.eatSettleTicks = EAT_INIT_SETTLE_TICKS;
                 this.eatTrackedItemId = "";
                 this.eatSessionStartFood = player.getFoodData().getFoodLevel();
@@ -264,8 +314,18 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
                 macaloton.getPathingBehavior().suspendForMaintenance();
                 String startAction = nextMode == MaintenancePlanner.Mode.EATING ? "EATING_START" : "start";
                 recordHistory("maintenance", startAction, nextMode.name() + ",food=" + this.eatSessionStartFood, 0.0);
-                logDirect("[Maintenance] Suspending task for " + nextMode.name() + " (food=" + this.eatSessionStartFood + "/20"
-                        + (this.savedMineResume != null ? ", saved=" + this.savedMineResume.describe() : "") + ").");
+                if (nextMode == MaintenancePlanner.Mode.REPAIRING_XP_BOTTLE && damagedMending != null) {
+                    this.repairTrackedToolName = damagedMending.itemId();
+                    this.repairStartDurability = damagedMending.remainingDurability();
+                    this.repairMaxDurability = damagedMending.maxDamage();
+                    logDirect(String.format(
+                            "[Maintenance] Repairing %s (%d/%d, xpBottles=%d, offhand totem saved).",
+                            this.repairTrackedToolName, this.repairStartDurability, this.repairMaxDurability, xpBottleCount
+                    ));
+                } else {
+                    logDirect("[Maintenance] Suspending task for " + nextMode.name() + " (food=" + this.eatSessionStartFood + "/20"
+                            + (this.savedMineResume != null ? ", saved=" + this.savedMineResume.describe() : "") + ").");
+                }
             }
             this.activeMode = nextMode;
         }
@@ -281,7 +341,9 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
             );
             recordHistory("maintenance", "EATING_TIMEOUT", diag, -0.2);
             logDirect("[Maintenance] Eating timed out (" + diag + ").");
-            this.eatTimeoutCooldownUntilTick = this.tickCounter + 60L;
+            this.eatTimeoutCooldownUntilTick = this.tickCounter + EAT_TIMEOUT_COOLDOWN_TICKS;
+            this.eatTimeoutFoodLevel = player.getFoodData().getFoodLevel();
+            this.eatTimeoutInvHash = invHash;
             restoreDisplacedState();
             this.activeMode = MaintenancePlanner.Mode.IDLE;
             if (this.savedMineResume != null) {
@@ -298,8 +360,94 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
             }
         }
 
+        if (this.activeMode == MaintenancePlanner.Mode.IDLE
+                && hasTask
+                && safe
+                && !player.isInWater()
+                && !player.isUsingItem()
+                && Macaloton.settings().autoDropJunkEnabled.value
+                && this.tickCounter >= this.junkDropCooldownUntilTick) {
+            maybeDropJunkBlock(player);
+        }
+
         hotbarLockActive = this.activeMode != MaintenancePlanner.Mode.IDLE;
         return hotbarLockActive;
+    }
+
+    private void maybeDropJunkBlock(LocalPlayer player) {
+        if (ctx.minecraft() != null && ctx.minecraft().gui != null && ctx.minecraft().gui.screen() != null) {
+            return;
+        }
+        if (macaloton.getMacalotonRuntime() != null
+                && (macaloton.getMacalotonRuntime().getOrdersNavigator().isActive()
+                || macaloton.getMacalotonRuntime().getShopNavigator().isActive())) {
+            return;
+        }
+        Inventory inv = player.getInventory();
+        java.util.Set<String> junkIds = new java.util.HashSet<>();
+        for (net.minecraft.world.item.Item item : Macaloton.settings().autoDropJunkItems.value) {
+            if (item != null) {
+                Identifier key = BuiltInRegistries.ITEM.getKey(item);
+                if (key != null) {
+                    junkIds.add(key.toString().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        if (junkIds.isEmpty()) {
+            return;
+        }
+        java.util.Set<String> protectedIds = new java.util.HashSet<>();
+        if (macaloton.getMacalotonRuntime() != null) {
+            for (String ordItem : macaloton.getMacalotonRuntime().getConfigManager().getConfig().getOrders().getItems()) {
+                if (ordItem != null && !ordItem.isBlank()) {
+                    protectedIds.add(ordItem.trim().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        if (macaloton.getMineProcess() instanceof MineProcess mine && mine.isActive() && mine.getFilter() != null) {
+            for (macaloton.api.utils.BlockOptionalMeta bom : mine.getFilter().blocks()) {
+                if (bom != null && bom.getBlock() != null) {
+                    Identifier key = BuiltInRegistries.ITEM.getKey(bom.getBlock().asItem());
+                    if (key != null) {
+                        protectedIds.add(key.toString().toLowerCase(Locale.ROOT));
+                    }
+                }
+            }
+        }
+        java.util.Set<net.minecraft.world.item.Item> throwaways = new java.util.HashSet<>(Macaloton.settings().acceptableThrowawayItems.value);
+        List<JunkDropPlanner.InventorySlotInfo> slotInfos = new ArrayList<>(JunkDropPlanner.MAIN_INVENTORY_SLOTS);
+        for (int i = 0; i < JunkDropPlanner.MAIN_INVENTORY_SLOTS; i++) {
+            ItemStack stack = inv.getItem(i);
+            if (stack == null || stack.isEmpty()) {
+                slotInfos.add(new JunkDropPlanner.InventorySlotInfo(i, "", 0, false, false, false));
+                continue;
+            }
+            Identifier key = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            String id = key == null ? "" : key.toString().toLowerCase(Locale.ROOT);
+            boolean isTool = stack.isDamageableItem();
+            boolean isSafeFood = stack.get(DataComponents.FOOD) != null && MaintenancePlanner.isSafeFoodId(id);
+            boolean isThrowaway = throwaways.contains(stack.getItem());
+            slotInfos.add(new JunkDropPlanner.InventorySlotInfo(i, id, stack.getCount(), isThrowaway, isTool, isSafeFood));
+        }
+
+        int slotToDrop = JunkDropPlanner.selectJunkSlotToDrop(
+                slotInfos,
+                junkIds,
+                protectedIds,
+                Macaloton.settings().autoDropJunkMinFullness.value,
+                Macaloton.settings().autoDropJunkReserveThrowawayStacks.value,
+                this.recentlyDroppedJunkUntilTick,
+                this.tickCounter
+        );
+        if (slotToDrop < 0) {
+            return;
+        }
+        int menuSlot = slotToDrop < 9 ? 36 + slotToDrop : slotToDrop;
+        String droppedId = slotInfos.get(slotToDrop).itemId();
+        ctx.playerController().windowClick(player.inventoryMenu.containerId, menuSlot, 1, ContainerInput.THROW, player);
+        this.junkDropCooldownUntilTick = this.tickCounter + JUNK_DROP_COOLDOWN_TICKS;
+        this.recentlyDroppedJunkUntilTick.put(droppedId, this.tickCounter + JUNK_DROP_IGNORE_TICKS);
+        recordHistory("maintenance", "JUNK_DROP", droppedId + ",slot=" + slotToDrop, 0.0);
     }
 
     private static int computeInventoryFoodSignature(Inventory inv) {
@@ -443,11 +591,20 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
         }
         macaloton.getInputOverrideHandler().setInputForceState(Input.CLICK_RIGHT, step.holdRightUseKey());
 
-        if (!player.isUsingItem() && (!this.eatStarted || step.outcome() == EatingOutcome.RETRY_USE)) {
+        boolean shouldRetryByInterval = this.eatStarted
+                && !player.isUsingItem()
+                && this.eatUseAttempts < MAX_EAT_ATTEMPTS
+                && (this.modeTicks - this.eatLastAttemptTick) >= EAT_RETRY_INTERVAL_TICKS;
+        if (!player.isUsingItem() && (!this.eatStarted || step.outcome() == EatingOutcome.RETRY_USE || shouldRetryByInterval)) {
+            if (ctx.minecraft() != null && ctx.minecraft().options != null) {
+                ctx.minecraft().options.keyUse.setDown(true);
+            }
             ctx.playerController().syncHeldItem();
             ctx.playerController().processRightClick(player, ctx.world(), InteractionHand.MAIN_HAND);
             this.eatStarted = true;
             this.eatUseAttempts++;
+            this.eatLastAttemptTick = this.modeTicks;
+            this.eatPingGraceTicks = 0;
         }
         return new PathingCommand(null, PathingCommandType.REQUEST_PAUSE);
     }
@@ -533,6 +690,31 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
             candidates.add(new MaintenancePlanner.FoodSlotCandidate(i, id, food.nutrition(), food.saturation(), true));
         }
         return MaintenancePlanner.selectBestFoodSlot(candidates, false);
+    }
+
+    private static int countXpBottles(Inventory inv) {
+        if (inv == null) {
+            return 0;
+        }
+        int total = 0;
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = inv.getItem(i);
+            if (stack != null && !stack.isEmpty() && stack.getItem() == Items.EXPERIENCE_BOTTLE) {
+                total += stack.getCount();
+            }
+        }
+        return total;
+    }
+
+    private static int findCurrentDurability(List<MacalotonStateSnapshot.ToolDurabilitySummary> tools, String itemId, int fallback) {
+        if (tools != null && itemId != null) {
+            for (MacalotonStateSnapshot.ToolDurabilitySummary t : tools) {
+                if (t != null && itemId.equals(t.itemId())) {
+                    return t.remainingDurability();
+                }
+            }
+        }
+        return fallback;
     }
 
     private static int findXpBottleSlot(Inventory inv) {

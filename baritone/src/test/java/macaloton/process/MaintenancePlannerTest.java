@@ -199,4 +199,20 @@ public class MaintenancePlannerTest {
         mp.clearSavedResume();
         org.junit.Assert.assertNull(mp.getSavedMineResume());
     }
+
+    @Test
+    public void eatingRetryFiresMultipleTimesAcrossPingGraceCycles() {
+        // Simulate 3 consecutive 12-tick windows where isUsingItem stays false -> 3 RETRY_USE outcomes
+        int retries = 0;
+        int grace = 0;
+        for (int tick = 0; tick < 36; tick++) {
+            MaintenanceProcess.EatingStepState step = MaintenanceProcess.evaluateEatingStep(
+                    true, false, 13, 13, 3, 3, grace);
+            grace = step.nextPingGraceTicks();
+            if (step.outcome() == MaintenanceProcess.EatingOutcome.RETRY_USE) {
+                retries++;
+            }
+        }
+        assertEquals(3, retries);
+    }
 }

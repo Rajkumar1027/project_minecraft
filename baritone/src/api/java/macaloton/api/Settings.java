@@ -27,6 +27,7 @@ import net.minecraft.client.multiplayer.chat.GuiMessageTag;
 import net.minecraft.core.Vec3i;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Mirror;
@@ -1272,6 +1273,39 @@ public final class Settings {
      * Target remaining durability fraction (0.0-1.0) at which Mending auto-repair finishes and resumes the task.
      */
     public final Setting<Double> mendingResumeFraction = new Setting<>(0.85);
+
+    /**
+     * Opt-in toggle to automatically drop configured junk items during active mining when inventory fullness
+     * exceeds {@link #autoDropJunkMinFullness}.
+     */
+    public final Setting<Boolean> autoDropJunkEnabled = new Setting<>(false);
+
+    /**
+     * Minimum occupied inventory slot fraction (0.0-1.0) before auto-dropping junk items.
+     */
+    public final Setting<Double> autoDropJunkMinFullness = new Setting<>(0.75);
+
+    /**
+     * Minimum number of throwaway block stacks to keep in inventory for bridging/pillaring.
+     */
+    public final Setting<Integer> autoDropJunkReserveThrowawayStacks = new Setting<>(1);
+
+    /**
+     * Explicit allowlist of junk items eligible for safe auto-dropping.
+     */
+    public final Setting<List<Item>> autoDropJunkItems = new Setting<>(new ArrayList<>(Arrays.asList(
+            Items.COBBLED_DEEPSLATE,
+            Items.COBBLESTONE,
+            Items.DIORITE,
+            Items.GRANITE,
+            Items.ANDESITE,
+            Items.TUFF,
+            Items.DIRT,
+            Items.GRAVEL,
+            Items.FLINT,
+            Items.ROTTEN_FLESH,
+            Items.WHEAT_SEEDS
+    )));
 
     /**
      * While mining, should it also consider dropped items of the correct type as if they were broken with silk touch as a pathing destination.
