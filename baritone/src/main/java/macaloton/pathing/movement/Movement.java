@@ -67,6 +67,87 @@ public abstract class Movement implements IMovement, MovementHelper {
 
     private Boolean calculatedWhileLoaded;
 
+    private final UnderwaterStallTracker underwaterStallTracker = new UnderwaterStallTracker();
+
+    public static final class UnderwaterStallTracker {
+        public static final int STALL_WINDOW_TICKS = 16;
+        public static final double STALL_MIN_DISTANCE = 0.15;
+        public static final int STALL_PULSE_TICKS = 6;
+
+        private int windowTicks = 0;
+        private int pulseTicksRemaining = 0;
+        private boolean hasAnchor = false;
+        private double anchorX;
+        private double anchorY;
+        private double anchorZ;
+
+        public boolean step(boolean activeInWater, double x, double y, double z) {
+            if (!activeInWater) {
+                reset();
+                return false;
+            }
+            if (this.pulseTicksRemaining > 0) {
+                this.pulseTicksRemaining--;
+                if (this.pulseTicksRemaining == 0) {
+                    this.anchorX = x;
+                    this.anchorY = y;
+                    this.anchorZ = z;
+                    this.windowTicks = 0;
+                }
+                return true;
+            }
+            if (!this.hasAnchor) {
+                this.anchorX = x;
+                this.anchorY = y;
+                this.anchorZ = z;
+                this.hasAnchor = true;
+                this.windowTicks = 0;
+                return false;
+            }
+            this.windowTicks++;
+            if (this.windowTicks >= STALL_WINDOW_TICKS) {
+                double dx = x - this.anchorX;
+                double dy = y - this.anchorY;
+                double dz = z - this.anchorZ;
+                double movedSq = dx * dx + dy * dy + dz * dz;
+                this.anchorX = x;
+                this.anchorY = y;
+                this.anchorZ = z;
+                this.windowTicks = 0;
+                if (movedSq < STALL_MIN_DISTANCE * STALL_MIN_DISTANCE) {
+                    this.pulseTicksRemaining = STALL_PULSE_TICKS - 1;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public void reset() {
+            this.windowTicks = 0;
+            this.pulseTicksRemaining = 0;
+            this.hasAnchor = false;
+        }
+    }
+
+    public static float clampSwimPitchForWaypoint(float rawPitch, boolean isVerticalColumn) {
+        float limit = isVerticalColumn ? 82.0f : 55.0f;
+        return Math.max(-limit, Math.min(limit, rawPitch));
+    }
+
+    public static boolean needsVerticalShaftCentering(
+            double playerX,
+            double playerZ,
+            int destX,
+            int destZ,
+            boolean inWater,
+            boolean isVerticalOrStep
+    ) {
+        if (!inWater || !isVerticalOrStep) {
+            return false;
+        }
+        return Math.abs(playerX - (destX + 0.5)) > 0.15 || Math.abs(playerZ - (destZ + 0.5)) > 0.15;
+    }
+
     protected Movement(IMacaloton macaloton, BetterBlockPos src, BetterBlockPos dest, BetterBlockPos[] toBreak, BetterBlockPos toPlace) {
         this.macaloton = macaloton;
         this.ctx = macaloton.getPlayerContext();
@@ -216,24 +297,33 @@ public abstract class Movement implements IMovement, MovementHelper {
                     currentState.setInput(Input.JUMP, true);
                 }
             }
+            boolean stallActive = this.underwaterStallTracker.step(
+                    currentState.getStatus() == MovementStatus.RUNNING && ctx.player().isInWater(),
+                    ctx.player().position().x,
+                    ctx.player().position().y,
+                    ctx.player().position().z
+            );
+            if (stallActive && !currentState.getTarget().hasToForceRotations()) {
+                Rotation centerRot = RotationUtils.calcRotationFromVec3d(
+                        ctx.playerHead(),
+                        VecUtils.getBlockPosCenter(dest),
+                        ctx.playerRotations()
+                );
+                currentState.setTarget(new MovementState.MovementTarget(new Rotation(centerRot.getYaw(), -35.0f), false));
+                currentState.setInput(Input.JUMP, true);
+            }
+        } else {
+            this.underwaterStallTracker.reset();
         }
         if (ctx.player().isInWall()) {
             ctx.getSelectedBlock().ifPresent(pos -> MovementHelper.switchToBestToolFor(ctx, BlockStateInterface.get(ctx, pos)));
             currentState.setInput(Input.CLICK_LEFT, true);
         }
 
-        // If the movement target has to force the new rotations, or we aren't steering waterline pitch, apply target rotation
-        boolean waterlineSteered = (MovementHelper.isLiquid(ctx, ctx.playerFeet()) || ctx.player().isInWater())
-                && shouldSwim()
-                && currentState.getStatus() == MovementStatus.RUNNING
-                && ctx.player().isSwimming()
-                && !currentState.getTarget().hasToForceRotations();
-        if (!waterlineSteered) {
-            currentState.getTarget().getRotation().ifPresent(rotation ->
-                    macaloton.getLookBehavior().updateTarget(
-                            rotation,
-                            currentState.getTarget().hasToForceRotations()));
-        }
+        currentState.getTarget().getRotation().ifPresent(rotation ->
+                macaloton.getLookBehavior().updateTarget(
+                        rotation,
+                        currentState.getTarget().hasToForceRotations()));
         macaloton.getInputOverrideHandler().clearAllKeys();
         currentState.getInputStates().forEach((input, forced) -> {
             macaloton.getInputOverrideHandler().setInputForceState(input, forced);
@@ -368,15 +458,33 @@ public abstract class Movement implements IMovement, MovementHelper {
                 Macaloton.settings().diveMining.value
         );
         double wanted = WATERLINE_GAIN * (targetY - feetY) - WATERLINE_DAMPING * ctx.player().getDeltaMovement().y;
-        float pitch = pitchForSwimVelocity(wanted);
+        boolean isVerticalColumn = dest.x == src.x && dest.z == src.z;
+        float pitch = clampSwimPitchForWaypoint(pitchForSwimVelocity(wanted), isVerticalColumn);
         if (pitch == ctx.playerRotations().getPitch()) {
             // same convention as RotationUtils.reachable: equal to the current pitch means "don't care"
             pitch += 0.0001F;
         }
         final float swimPitch = pitch;
-        currentState.getTarget().getRotation().ifPresent(rotation ->
-                currentState.setTarget(new MovementState.MovementTarget(rotation.withPitch(swimPitch), false))
+        boolean centerYaw = needsVerticalShaftCentering(
+                ctx.player().position().x,
+                ctx.player().position().z,
+                dest.x,
+                dest.z,
+                ctx.player().isInWater(),
+                isVerticalColumn || dest.y != src.y
         );
+        if (centerYaw) {
+            float yaw = RotationUtils.calcRotationFromVec3d(
+                    ctx.playerHead(),
+                    VecUtils.getBlockPosCenter(dest),
+                    ctx.playerRotations()
+            ).getYaw();
+            currentState.setTarget(new MovementState.MovementTarget(new Rotation(yaw, swimPitch), false));
+        } else {
+            currentState.getTarget().getRotation().ifPresent(rotation ->
+                    currentState.setTarget(new MovementState.MovementTarget(rotation.withPitch(swimPitch), false))
+            );
+        }
         currentState.setInput(Input.JUMP, true);
     }
 

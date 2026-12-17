@@ -99,6 +99,37 @@ public class SwimAndBreathTest {
     }
 
     @Test
+    public void clampsSwimPitchCentersVerticalShaftsAndPulsesOnUnderwaterStall() {
+        // Horizontal/diagonal swim clamps pitch to +-55 deg so horizontal thrust never zeroes out against walls
+        assertEquals(-55.0f, Movement.clampSwimPitchForWaypoint(-89.0f, false), 1e-4f);
+        assertEquals(55.0f, Movement.clampSwimPitchForWaypoint(89.0f, false), 1e-4f);
+        assertEquals(-25.0f, Movement.clampSwimPitchForWaypoint(-25.0f, false), 1e-4f);
+
+        // Vertical column allows up to +-82 deg (still avoids +-90 gimbal lock)
+        assertEquals(-82.0f, Movement.clampSwimPitchForWaypoint(-90.0f, true), 1e-4f);
+        assertEquals(82.0f, Movement.clampSwimPitchForWaypoint(90.0f, true), 1e-4f);
+
+        // Shaft centering triggers when off-center > 0.15 in vertical/step water column
+        assertTrue(Movement.needsVerticalShaftCentering(10.85, 20.5, 10, 20, true, true));
+        assertFalse(Movement.needsVerticalShaftCentering(10.52, 20.48, 10, 20, true, true));
+        assertFalse(Movement.needsVerticalShaftCentering(10.85, 20.5, 10, 20, false, true));
+
+        // Stall tracker triggers a 6-tick pulse after 16 ticks with < 0.15 displacement
+        Movement.UnderwaterStallTracker tracker = new Movement.UnderwaterStallTracker();
+        assertFalse(tracker.step(true, 10.5, 50.0, 20.5)); // anchor tick
+        for (int i = 0; i < Movement.UnderwaterStallTracker.STALL_WINDOW_TICKS - 1; i++) {
+            assertFalse(tracker.step(true, 10.52, 50.02, 20.5));
+        }
+        // 16th tick triggers pulse (6 ticks total)
+        assertTrue(tracker.step(true, 10.52, 50.02, 20.5));
+        for (int i = 0; i < Movement.UnderwaterStallTracker.STALL_PULSE_TICKS - 1; i++) {
+            assertTrue(tracker.step(true, 10.52, 50.02, 20.5));
+        }
+        // Pulse ends and resets window
+        assertFalse(tracker.step(true, 10.52, 50.02, 20.5));
+    }
+
+    @Test
     public void breathStateMachinePreemptsOnLowAirReplenishesAndResumesTask() {
         BreathStateMachine sm = new BreathStateMachine();
 

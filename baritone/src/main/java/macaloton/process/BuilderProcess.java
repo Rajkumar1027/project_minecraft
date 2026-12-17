@@ -559,7 +559,9 @@ public final class BuilderProcess extends MacalotonProcessHelper implements IBui
         if (toPlace.isPresent() && isSafeToCancel && ctx.player().onGround() && ticks <= 0) {
             Rotation rot = toPlace.get().rot;
             macaloton.getLookBehavior().updateTarget(rot, true);
-            ctx.player().getInventory().setSelectedSlot(toPlace.get().hotbarSelection);
+            if (!MaintenanceProcess.isHotbarLockActive()) {
+                ctx.player().getInventory().setSelectedSlot(toPlace.get().hotbarSelection);
+            }
             macaloton.getInputOverrideHandler().setInputForceState(Input.SNEAK, true);
             if ((ctx.isLookingAt(toPlace.get().placeAgainst) && ((BlockHitResult) ctx.objectMouseOver()).getDirection().equals(toPlace.get().side)) || ctx.playerRotations().isReallyCloseTo(rot)) {
                 macaloton.getInputOverrideHandler().setInputForceState(Input.CLICK_RIGHT, true);

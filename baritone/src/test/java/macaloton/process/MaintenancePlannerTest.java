@@ -124,4 +124,44 @@ public class MaintenancePlannerTest {
         MaintenanceProcess.setHotbarLockActiveForTest(false);
         org.junit.Assert.assertFalse(MaintenanceProcess.isHotbarLockActive());
     }
+
+    @Test
+    public void eatingStepHoldsUseContinuouslyRespectsPingGraceAndDetectsCompletion() {
+        // Initial tick: hold right-click continuously, suppress left-click
+        MaintenanceProcess.EatingStepState init = MaintenanceProcess.evaluateEatingStep(
+                false, false, 14, 14, 9, 9, 0);
+        assertEquals(MaintenanceProcess.EatingOutcome.HOLDING, init.outcome());
+        org.junit.Assert.assertTrue(init.holdRightUseKey());
+        org.junit.Assert.assertTrue(init.suppressLeftClick());
+
+        // Actively using item: stays HOLDING with grace reset to 0
+        MaintenanceProcess.EatingStepState using = MaintenanceProcess.evaluateEatingStep(
+                true, true, 14, 14, 9, 9, 5);
+        assertEquals(MaintenanceProcess.EatingOutcome.HOLDING, using.outcome());
+        org.junit.Assert.assertTrue(using.holdRightUseKey());
+        assertEquals(0, using.nextPingGraceTicks());
+
+        // Item use ended on client while waiting for ~103ms server packet: holds during grace ticks (< 14)
+        MaintenanceProcess.EatingStepState grace = MaintenanceProcess.evaluateEatingStep(
+                true, false, 14, 14, 9, 9, 10);
+        assertEquals(MaintenanceProcess.EatingOutcome.HOLDING, grace.outcome());
+        org.junit.Assert.assertTrue(grace.holdRightUseKey());
+        assertEquals(11, grace.nextPingGraceTicks());
+
+        // Grace window elapsed without food/count update -> RETRY_USE
+        MaintenanceProcess.EatingStepState retry = MaintenanceProcess.evaluateEatingStep(
+                true, false, 14, 14, 9, 9, 13);
+        assertEquals(MaintenanceProcess.EatingOutcome.RETRY_USE, retry.outcome());
+        org.junit.Assert.assertTrue(retry.holdRightUseKey());
+
+        // Stack count decremented (9 -> 8) or food gained -> COMPLETED
+        MaintenanceProcess.EatingStepState doneByCount = MaintenanceProcess.evaluateEatingStep(
+                true, false, 14, 14, 8, 9, 2);
+        assertEquals(MaintenanceProcess.EatingOutcome.COMPLETED, doneByCount.outcome());
+        org.junit.Assert.assertFalse(doneByCount.holdRightUseKey());
+
+        MaintenanceProcess.EatingStepState doneByFood = MaintenanceProcess.evaluateEatingStep(
+                true, false, 20, 14, 9, 9, 2);
+        assertEquals(MaintenanceProcess.EatingOutcome.COMPLETED, doneByFood.outcome());
+    }
 }

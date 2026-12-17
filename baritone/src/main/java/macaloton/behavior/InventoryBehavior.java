@@ -20,6 +20,7 @@ package macaloton.behavior;
 import macaloton.Macaloton;
 import macaloton.api.event.events.TickEvent;
 import macaloton.api.utils.Helper;
+import macaloton.process.MaintenanceProcess;
 import macaloton.utils.ToolSet;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.Direction;
@@ -201,7 +202,7 @@ public final class InventoryBehavior extends Behavior implements Helper {
             // since this function is never called during cost calculation, we don't need to migrate
             // acceptableThrowawayItems to the CalculationContext
             if (desired.test(item)) {
-                if (select) {
+                if (select && !MaintenanceProcess.isHotbarLockActive()) {
                     p.getInventory().setSelectedSlot(i);
                 }
                 return true;
@@ -216,7 +217,7 @@ public final class InventoryBehavior extends Behavior implements Helper {
             for (int i = 0; i < 9; i++) {
                 ItemStack item = inv.get(i);
                 if (item.isEmpty() || item.getItem().components().has(DataComponents.TOOL)) {
-                    if (select) {
+                    if (select && !MaintenanceProcess.isHotbarLockActive()) {
                         p.getInventory().setSelectedSlot(i);
                     }
                     return true;
@@ -227,7 +228,7 @@ public final class InventoryBehavior extends Behavior implements Helper {
         if (allowInventory) {
             for (int i = 9; i < 36; i++) {
                 if (desired.test(inv.get(i))) {
-                    if (select) {
+                    if (select && !MaintenanceProcess.isHotbarLockActive()) {
                         requestSwapWithHotBar(i, 7);
                         p.getInventory().setSelectedSlot(7);
                     }
