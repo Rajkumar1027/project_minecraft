@@ -75,6 +75,7 @@ public class SettingsDefaultsTest {
 
         assertTrue(settings.minePriorityMode.defaultValue);
         assertEquals(Integer.valueOf(8), settings.mineOpportunisticRadius.defaultValue);
+        assertEquals(0.35d, settings.smoothLookFactor.defaultValue, 1e-6);
 
         // Straight-down shaft digging is heavily penalized unless explicitly enabled
         double penalized = macaloton.pathing.movement.movements.MovementDownward.computeDownwardBreakCost(6.0, false);

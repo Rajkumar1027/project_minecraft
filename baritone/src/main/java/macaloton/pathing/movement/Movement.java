@@ -36,7 +36,8 @@ import net.minecraft.world.phys.AABB;
 
 public abstract class Movement implements IMovement, MovementHelper {
 
-    public static final Direction[] HORIZONTALS_BUT_ALSO_DOWN_____SO_EVERY_DIRECTION_EXCEPT_UP = {Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST, Direction.DOWN};
+    public static final Direction[] HORIZONTALS_BUT_ALSO_DOWN_____SO_EVERY_DIRECTION_EXCEPT_UP = { Direction.NORTH,
+            Direction.SOUTH, Direction.EAST, Direction.WEST, Direction.DOWN };
 
     protected final IMacaloton macaloton;
     protected final IPlayerContext ctx;
@@ -129,6 +130,10 @@ public abstract class Movement implements IMovement, MovementHelper {
         }
     }
 
+    public static boolean shouldSuppressStallTracker(boolean prepping, boolean clickLeftForced, boolean hittingBlock) {
+        return prepping || clickLeftForced || hittingBlock;
+    }
+
     public static float clampSwimPitchForWaypoint(float rawPitch, boolean isVerticalColumn) {
         float limit = isVerticalColumn ? 82.0f : 55.0f;
         return Math.max(-limit, Math.min(limit, rawPitch));
@@ -140,15 +145,15 @@ public abstract class Movement implements IMovement, MovementHelper {
             int destX,
             int destZ,
             boolean inWater,
-            boolean isVerticalOrStep
-    ) {
+            boolean isVerticalOrStep) {
         if (!inWater || !isVerticalOrStep) {
             return false;
         }
         return Math.abs(playerX - (destX + 0.5)) > 0.15 || Math.abs(playerZ - (destZ + 0.5)) > 0.15;
     }
 
-    protected Movement(IMacaloton macaloton, BetterBlockPos src, BetterBlockPos dest, BetterBlockPos[] toBreak, BetterBlockPos toPlace) {
+    protected Movement(IMacaloton macaloton, BetterBlockPos src, BetterBlockPos dest, BetterBlockPos[] toBreak,
+            BetterBlockPos toPlace) {
         this.macaloton = macaloton;
         this.ctx = macaloton.getPlayerContext();
         this.src = src;
@@ -194,15 +199,15 @@ public abstract class Movement implements IMovement, MovementHelper {
     }
 
     protected boolean playerInValidPosition() {
-        return getValidPositions().contains(ctx.playerFeet()) || getValidPositions().contains(((PathingBehavior) macaloton.getPathingBehavior()).pathStart());
+        return getValidPositions().contains(ctx.playerFeet())
+                || getValidPositions().contains(((PathingBehavior) macaloton.getPathingBehavior()).pathStart());
     }
 
     public record SwimDecision(
             boolean shouldSwim,
             boolean forceSprint,
             boolean forceJump,
-            boolean applyWaterlinePitch
-    ) {
+            boolean applyWaterlinePitch) {
     }
 
     public static SwimDecision evaluateSwimInputs(
@@ -219,8 +224,7 @@ public abstract class Movement implements IMovement, MovementHelper {
             int reserveTicks,
             double playerY,
             double destY,
-            MovementStatus status
-    ) {
+            MovementStatus status) {
         if (!inWater) {
             return new SwimDecision(false, false, false, false);
         }
@@ -230,15 +234,16 @@ public abstract class Movement implements IMovement, MovementHelper {
                 && foodLevel > 6
                 && !prepping
                 && (!onGround
-                    ? (!underWater || airSupply >= effectiveReserve)
-                    : (underWater ? airSupply >= effectiveReserve : (isSwimming || airSupply >= maxAirSupply)));
+                        ? (!underWater || airSupply >= effectiveReserve)
+                        : (underWater ? airSupply >= effectiveReserve : (isSwimming || airSupply >= maxAirSupply)));
 
         if (shouldSwim) {
             boolean runningSwim = status == MovementStatus.RUNNING && isSwimming;
             boolean ascendingUnderwater = underWater && destY > playerY + 0.05;
             boolean descendingUnderwater = underWater && playerY > destY + 0.3;
             boolean holdJump = !descendingUnderwater
-                    && (runningSwim || ascendingUnderwater || (!isSwimming && onGround && playerY < destY + 0.6) || (isSwimming && onGround));
+                    && (runningSwim || ascendingUnderwater || (!isSwimming && onGround && playerY < destY + 0.6)
+                            || (isSwimming && onGround));
             return new SwimDecision(true, true, holdJump, runningSwim);
         }
         boolean bobJump = playerY < destY + 0.6 || underWater;
@@ -256,6 +261,12 @@ public abstract class Movement implements IMovement, MovementHelper {
         ctx.player().getAbilities().flying = false;
         currentState = updateState(currentState);
         if (MovementHelper.isLiquid(ctx, ctx.playerFeet()) || ctx.player().isInWater()) {
+            boolean activelyBreaking = shouldSuppressStallTracker(
+                    currentState.getStatus() == MovementStatus.PREPPING,
+                    Boolean.TRUE.equals(currentState.getInputStates().get(Input.CLICK_LEFT))
+                            || macaloton.getInputOverrideHandler().isInputForcedDown(Input.CLICK_LEFT),
+                    !ctx.playerController().hasBrokenBlock()
+            );
             SwimDecision swim = evaluateSwimInputs(
                     Macaloton.settings().allowSwimming.value,
                     Macaloton.settings().allowSprint.value,
@@ -263,16 +274,15 @@ public abstract class Movement implements IMovement, MovementHelper {
                     ctx.player().isUnderWater(),
                     ctx.player().isSwimming(),
                     ctx.player().onGround(),
-                    currentState.getStatus() == MovementStatus.PREPPING,
+                    currentState.getStatus() == MovementStatus.PREPPING || activelyBreaking,
                     ctx.player().getFoodData().getFoodLevel(),
                     ctx.player().getAirSupply(),
                     ctx.player().getMaxAirSupply(),
                     Macaloton.settings().breathReserveTicks.value,
                     ctx.player().position().y,
                     dest.y,
-                    currentState.getStatus()
-            );
-            if (swim.shouldSwim()) {
+                    currentState.getStatus());
+            if (swim.shouldSwim() && !activelyBreaking) {
                 currentState.setInput(Input.SPRINT, true);
                 ctx.player().setSprinting(true);
                 if (swim.applyWaterlinePitch() && !currentState.getTarget().hasToForceRotations()) {
@@ -290,40 +300,39 @@ public abstract class Movement implements IMovement, MovementHelper {
                 if (shouldDropJumpForSeafloorAnchor(
                         ctx.player().isInWater(),
                         ctx.player().onGround(),
-                        currentState.getStatus() == MovementStatus.PREPPING,
+                        currentState.getStatus() == MovementStatus.PREPPING || activelyBreaking,
                         Macaloton.settings().diveMining.value)) {
                     currentState.setInput(Input.JUMP, false);
-                } else if (swim.forceJump()) {
+                } else if (swim.forceJump() && !activelyBreaking) {
                     currentState.setInput(Input.JUMP, true);
                 }
             }
             boolean stallActive = this.underwaterStallTracker.step(
-                    currentState.getStatus() == MovementStatus.RUNNING && ctx.player().isInWater(),
+                    !activelyBreaking && currentState.getStatus() == MovementStatus.RUNNING && ctx.player().isInWater(),
                     ctx.player().position().x,
                     ctx.player().position().y,
-                    ctx.player().position().z
-            );
-            if (stallActive && !currentState.getTarget().hasToForceRotations()) {
+                    ctx.player().position().z);
+            if (stallActive && !activelyBreaking && !currentState.getTarget().hasToForceRotations()) {
                 Rotation centerRot = RotationUtils.calcRotationFromVec3d(
                         ctx.playerHead(),
                         VecUtils.getBlockPosCenter(dest),
-                        ctx.playerRotations()
-                );
-                currentState.setTarget(new MovementState.MovementTarget(new Rotation(centerRot.getYaw(), -35.0f), false));
+                        ctx.playerRotations());
+                currentState
+                        .setTarget(new MovementState.MovementTarget(new Rotation(centerRot.getYaw(), -35.0f), false));
                 currentState.setInput(Input.JUMP, true);
             }
         } else {
             this.underwaterStallTracker.reset();
         }
         if (ctx.player().isInWall()) {
-            ctx.getSelectedBlock().ifPresent(pos -> MovementHelper.switchToBestToolFor(ctx, BlockStateInterface.get(ctx, pos)));
+            ctx.getSelectedBlock()
+                    .ifPresent(pos -> MovementHelper.switchToBestToolFor(ctx, BlockStateInterface.get(ctx, pos)));
             currentState.setInput(Input.CLICK_LEFT, true);
         }
 
-        currentState.getTarget().getRotation().ifPresent(rotation ->
-                macaloton.getLookBehavior().updateTarget(
-                        rotation,
-                        currentState.getTarget().hasToForceRotations()));
+        currentState.getTarget().getRotation().ifPresent(rotation -> macaloton.getLookBehavior().updateTarget(
+                rotation,
+                currentState.getTarget().hasToForceRotations()));
         macaloton.getInputOverrideHandler().clearAllKeys();
         currentState.getInputStates().forEach((input, forced) -> {
             macaloton.getInputOverrideHandler().setInputForceState(input, forced);
@@ -339,31 +348,42 @@ public abstract class Movement implements IMovement, MovementHelper {
     }
 
     /**
-     * Where the feet sit below the water surface while swimming along it. The swim pose puts the eye 0.4
-     * above the feet and vanilla checks the eye 1/9 below where it really is, so the eye is out of the water
-     * (air refills) at any depth below 0.289; the body stays in water (swim state and sprint speed hold)
-     * at any depth above 0. This is the middle of that band: head out, shoulders in, as much margin as
+     * Where the feet sit below the water surface while swimming along it. The swim
+     * pose puts the eye 0.4
+     * above the feet and vanilla checks the eye 1/9 below where it really is, so
+     * the eye is out of the water
+     * (air refills) at any depth below 0.289; the body stays in water (swim state
+     * and sprint speed hold)
+     * at any depth above 0. This is the middle of that band: head out, shoulders
+     * in, as much margin as
      * possible each way
      */
     private static final double WATERLINE_DEPTH = 0.15;
 
     /**
-     * How far above a destination's block the feet aim when that would be higher than the waterline, i.e.
-     * climbing out onto land. Below the waterline (a destination on the water itself, or a shore at the
+     * How far above a destination's block the feet aim when that would be higher
+     * than the waterline, i.e.
+     * climbing out onto land. Below the waterline (a destination on the water
+     * itself, or a shore at the
      * same level that step assist handles) the waterline wins
      */
     private static final double DEST_CLEARANCE = 0.3;
 
     /**
-     * Air ticks (of the 300 max) at which a swimmer crawling along the bottom of shallow water stands up to
+     * Air ticks (of the 300 max) at which a swimmer crawling along the bottom of
+     * shallow water stands up to
      * breathe: 5 seconds of margin before drowning damage starts
      */
     private static final int SURFACE_AT_AIR = 100;
 
-    // vanilla swim physics per tick, from LivingEntity.jumpInLiquid, Player.travel and LivingEntity.travel:
-    // holding jump adds SWIM_JUMP_BOOST, then vertical speed is pulled toward the look vector's y by
-    // SWIM_PULL (SWIM_PULL_STEEP when looking down steeper than SWIM_STEEP_LOOK), then it's scaled by
-    // WATER_DRAG_Y. sprinting in water has no gravity at all, which is why swimmers float
+    // vanilla swim physics per tick, from LivingEntity.jumpInLiquid, Player.travel
+    // and LivingEntity.travel:
+    // holding jump adds SWIM_JUMP_BOOST, then vertical speed is pulled toward the
+    // look vector's y by
+    // SWIM_PULL (SWIM_PULL_STEEP when looking down steeper than SWIM_STEEP_LOOK),
+    // then it's scaled by
+    // WATER_DRAG_Y. sprinting in water has no gravity at all, which is why swimmers
+    // float
     private static final double SWIM_JUMP_BOOST = 0.04;
     private static final double SWIM_PULL = 0.06;
     private static final double SWIM_PULL_STEEP = 0.085;
@@ -371,20 +391,26 @@ public abstract class Movement implements IMovement, MovementHelper {
     private static final double WATER_DRAG_Y = 0.8;
 
     /**
-     * Wanted vertical speed per block of height error, and per unit of current vertical speed (damping).
-     * Tuned against the vanilla numbers above: no overshoot from any depth, settles within a second, and a
-     * couple of degrees of random look offset moves the waterline by about a hundredth of a block
+     * Wanted vertical speed per block of height error, and per unit of current
+     * vertical speed (damping).
+     * Tuned against the vanilla numbers above: no overshoot from any depth, settles
+     * within a second, and a
+     * couple of degrees of random look offset moves the waterline by about a
+     * hundredth of a block
      */
     private static final double WATERLINE_GAIN = 0.3;
     private static final double WATERLINE_DAMPING = 0.9;
 
-    // coast distance in blocks, per block per tick of speed, at water drag 0.8: 1 / (1 - 0.8).
+    // coast distance in blocks, per block per tick of speed, at water drag 0.8: 1 /
+    // (1 - 0.8).
     // the early turn starts when the corner is closer than this
     private static final double WATER_COAST_TICKS = 5;
 
     /**
-     * Holding sprint is what keeps the vanilla swim state alive, so swimming is only on the table when
-     * we're actually in water, sprinting is allowed, and we have the hunger to sprint
+     * Holding sprint is what keeps the vanilla swim state alive, so swimming is
+     * only on the table when
+     * we're actually in water, sprinting is allowed, and we have the hunger to
+     * sprint
      */
     private boolean shouldSwim() {
         return evaluateSwimInputs(
@@ -401,26 +427,29 @@ public abstract class Movement implements IMovement, MovementHelper {
                 Macaloton.settings().breathReserveTicks.value,
                 ctx.player().position().y,
                 dest.y,
-                currentState.getStatus()
-        ).shouldSwim();
+                currentState.getStatus()).shouldSwim();
     }
 
     /**
-     * Sit exactly on the waterline while swimming: head in the air so we never drown, body in the water
+     * Sit exactly on the waterline while swimming: head in the air so we never
+     * drown, body in the water
      * so we keep the swim state and its sprint speed.
      * <p>
-     * The trick is that with jump held, vanilla's vertical speed settles at a value set purely by the
-     * look pitch (about 25 degrees down hovers, level rises, steeper down sinks), so pitch is a smooth
-     * throttle instead of the on/off jump key. Cutting the jump key at a depth band is what used to
-     * launch us out of the water and bob us back in: the momentum after a jump assisted rise carries four
+     * The trick is that with jump held, vanilla's vertical speed settles at a value
+     * set purely by the
+     * look pitch (about 25 degrees down hovers, level rises, steeper down sinks),
+     * so pitch is a smooth
+     * throttle instead of the on/off jump key. Cutting the jump key at a depth band
+     * is what used to
+     * launch us out of the water and bob us back in: the momentum after a jump
+     * assisted rise carries four
      * times the last tick's speed
      */
     public static boolean shouldDropJumpForSeafloorAnchor(
             boolean inWater,
             boolean onGround,
             boolean prepping,
-            boolean diveMining
-    ) {
+            boolean diveMining) {
         return diveMining && inWater && prepping && !onGround;
     }
 
@@ -430,8 +459,7 @@ public abstract class Movement implements IMovement, MovementHelper {
             int srcY,
             int destY,
             boolean underWater,
-            boolean diveMining
-    ) {
+            boolean diveMining) {
         if (diveMining && destY < srcY) {
             return destY + 0.1;
         }
@@ -448,20 +476,21 @@ public abstract class Movement implements IMovement, MovementHelper {
     private void holdWaterline() {
         double feetY = ctx.player().position().y;
         double surfaceY = feetY + ctx.player().getFluidHeight(FluidTags.WATER);
-        // the waterline, unless the movement is taking us higher (climbing out onto land) or diving down
+        // the waterline, unless the movement is taking us higher (climbing out onto
+        // land) or diving down
         double targetY = computeWaterlineTargetY(
                 surfaceY,
                 feetY,
                 src.y,
                 dest.y,
                 ctx.player().isUnderWater(),
-                Macaloton.settings().diveMining.value
-        );
+                Macaloton.settings().diveMining.value);
         double wanted = WATERLINE_GAIN * (targetY - feetY) - WATERLINE_DAMPING * ctx.player().getDeltaMovement().y;
         boolean isVerticalColumn = dest.x == src.x && dest.z == src.z;
         float pitch = clampSwimPitchForWaypoint(pitchForSwimVelocity(wanted), isVerticalColumn);
         if (pitch == ctx.playerRotations().getPitch()) {
-            // same convention as RotationUtils.reachable: equal to the current pitch means "don't care"
+            // same convention as RotationUtils.reachable: equal to the current pitch means
+            // "don't care"
             pitch += 0.0001F;
         }
         final float swimPitch = pitch;
@@ -471,28 +500,29 @@ public abstract class Movement implements IMovement, MovementHelper {
                 dest.x,
                 dest.z,
                 ctx.player().isInWater(),
-                isVerticalColumn || dest.y != src.y
-        );
+                isVerticalColumn || dest.y != src.y);
         if (centerYaw) {
             float yaw = RotationUtils.calcRotationFromVec3d(
                     ctx.playerHead(),
                     VecUtils.getBlockPosCenter(dest),
-                    ctx.playerRotations()
-            ).getYaw();
+                    ctx.playerRotations()).getYaw();
             currentState.setTarget(new MovementState.MovementTarget(new Rotation(yaw, swimPitch), false));
         } else {
-            currentState.getTarget().getRotation().ifPresent(rotation ->
-                    currentState.setTarget(new MovementState.MovementTarget(rotation.withPitch(swimPitch), false))
-            );
+            currentState.getTarget().getRotation().ifPresent(rotation -> currentState
+                    .setTarget(new MovementState.MovementTarget(rotation.withPitch(swimPitch), false)));
         }
         currentState.setInput(Input.JUMP, true);
     }
 
     /**
-     * Water momentum coasts half a block past a bend, taking the 0.6 wide hitbox with it. braking
-     * would be the honest fix but vanilla cancels sprint swim the moment W stops counting as forward
-     * (LocalPlayer.aiStep), which flickers the whole swim state. so turn early instead: aim at the
-     * block after the corner once the coast would reach it, and the momentum is the entry angle
+     * Water momentum coasts half a block past a bend, taking the 0.6 wide hitbox
+     * with it. braking
+     * would be the honest fix but vanilla cancels sprint swim the moment W stops
+     * counting as forward
+     * (LocalPlayer.aiStep), which flickers the whole swim state. so turn early
+     * instead: aim at the
+     * block after the corner once the coast would reach it, and the momentum is the
+     * entry angle
      */
     private void preTurnIntoTheBend() {
         if (!MovementHelper.isWater(BlockStateInterface.get(ctx, dest))) {
@@ -526,21 +556,24 @@ public abstract class Movement implements IMovement, MovementHelper {
         double speed = Math.hypot(ctx.player().getDeltaMovement().x, ctx.player().getDeltaMovement().z);
         double dist = Math.hypot(dest.x + 0.5 - ctx.player().position().x, dest.z + 0.5 - ctx.player().position().z);
         if (dist < speed * WATER_COAST_TICKS) {
-            float yaw = RotationUtils.calcRotationFromVec3d(ctx.playerHead(), VecUtils.getBlockPosCenter(next), ctx.playerRotations()).getYaw();
-            currentState.getTarget().getRotation().ifPresent(rotation ->
-                    currentState.setTarget(new MovementState.MovementTarget(new Rotation(yaw, rotation.getPitch()), false))
-            );
+            float yaw = RotationUtils
+                    .calcRotationFromVec3d(ctx.playerHead(), VecUtils.getBlockPosCenter(next), ctx.playerRotations())
+                    .getYaw();
+            currentState.getTarget().getRotation().ifPresent(rotation -> currentState
+                    .setTarget(new MovementState.MovementTarget(new Rotation(yaw, rotation.getPitch()), false)));
         }
     }
 
     /**
-     * The pitch that, with jump held, makes vanilla settle at the given vertical speed. Clamped to
+     * The pitch that, with jump held, makes vanilla settle at the given vertical
+     * speed. Clamped to
      * straight up / straight down, which is about +0.31 / -0.14 blocks per tick
      */
     private static float pitchForSwimVelocity(double velocity) {
         double look = lookForSwimVelocity(velocity, SWIM_PULL);
         if (look < SWIM_STEEP_LOOK) {
-            // the stronger pull kicks in past this look, so the map is piecewise (and has a small gap
+            // the stronger pull kicks in past this look, so the map is piecewise (and has a
+            // small gap
             // right at the threshold, which just pins to the threshold)
             look = Math.min(SWIM_STEEP_LOOK, lookForSwimVelocity(velocity, SWIM_PULL_STEEP));
         }
@@ -550,7 +583,8 @@ public abstract class Movement implements IMovement, MovementHelper {
     }
 
     private static double lookForSwimVelocity(double velocity, double pull) {
-        // steady state of v = drag * ((1 - pull) * (v + boost) + pull * look), solved for look
+        // steady state of v = drag * ((1 - pull) * (v + boost) + pull * look), solved
+        // for look
         double carry = WATER_DRAG_Y * (1 - pull);
         return (velocity * (1 - carry) - carry * SWIM_JUMP_BOOST) / (WATER_DRAG_Y * pull);
     }
@@ -561,13 +595,15 @@ public abstract class Movement implements IMovement, MovementHelper {
         }
         boolean somethingInTheWay = false;
         for (BetterBlockPos blockPos : positionsToBreak) {
-            if (!ctx.world().getEntitiesOfClass(FallingBlockEntity.class, new AABB(0, 0, 0, 1, 1.1, 1).move(blockPos)).isEmpty() && Macaloton.settings().pauseMiningForFallingBlocks.value) {
+            if (!ctx.world().getEntitiesOfClass(FallingBlockEntity.class, new AABB(0, 0, 0, 1, 1.1, 1).move(blockPos))
+                    .isEmpty() && Macaloton.settings().pauseMiningForFallingBlocks.value) {
                 return false;
             }
             if (!MovementHelper.canWalkThrough(ctx, blockPos)) { // can't break air, so don't try
                 somethingInTheWay = true;
                 MovementHelper.switchToBestToolFor(ctx, BlockStateInterface.get(ctx, blockPos));
-                Optional<Rotation> reachable = RotationUtils.reachable(ctx, blockPos, ctx.playerController().getBlockReachDistance());
+                Optional<Rotation> reachable = RotationUtils.reachable(ctx, blockPos,
+                        ctx.playerController().getBlockReachDistance());
                 if (reachable.isPresent()) {
                     Rotation rotTowardsBlock = reachable.get();
                     state.setTarget(new MovementState.MovementTarget(rotTowardsBlock, true));
@@ -576,20 +612,21 @@ public abstract class Movement implements IMovement, MovementHelper {
                     }
                     return false;
                 }
-                //get rekt minecraft
-                //i'm doing it anyway
-                //i dont care if theres snow in the way!!!!!!!
-                //you dont own me!!!!
+                // get rekt minecraft
+                // i'm doing it anyway
+                // i dont care if theres snow in the way!!!!!!!
+                // you dont own me!!!!
                 state.setTarget(new MovementState.MovementTarget(RotationUtils.calcRotationFromVec3d(ctx.playerHead(),
-                        VecUtils.getBlockPosCenter(blockPos), ctx.playerRotations()), true)
-                );
-                // don't check selectedblock on this one, this is a fallback when we can't see any face directly, it's intended to be breaking the "incorrect" block
+                        VecUtils.getBlockPosCenter(blockPos), ctx.playerRotations()), true));
+                // don't check selectedblock on this one, this is a fallback when we can't see
+                // any face directly, it's intended to be breaking the "incorrect" block
                 state.setInput(Input.CLICK_LEFT, true);
                 return false;
             }
         }
         if (somethingInTheWay) {
-            // There's a block or blocks that we can't walk through, but we have no target rotation to reach any
+            // There's a block or blocks that we can't walk through, but we have no target
+            // rotation to reach any
             // So don't return true, actually set state to unreachable
             state.setStatus(MovementStatus.UNREACHABLE);
             return true;
@@ -681,7 +718,8 @@ public abstract class Movement implements IMovement, MovementHelper {
             return toPlaceCached;
         }
         List<BlockPos> result = new ArrayList<>();
-        if (positionToPlace != null && !MovementHelper.canWalkOn(bsi, positionToPlace.x, positionToPlace.y, positionToPlace.z)) {
+        if (positionToPlace != null
+                && !MovementHelper.canWalkOn(bsi, positionToPlace.x, positionToPlace.y, positionToPlace.z)) {
             result.add(positionToPlace);
         }
         toPlaceCached = result;

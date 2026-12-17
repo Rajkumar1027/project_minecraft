@@ -56,8 +56,9 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
 
     private static final double SAFE_HOSTILE_RADIUS = 6.0;
     private static final double XP_ORB_SCAN_RADIUS = 10.0;
-    private static final int MAX_EAT_TICKS = 100;
-    private static final int PING_GRACE_TICKS = 14;
+    private static final int MAX_EAT_TICKS = 110;
+    private static final int PING_GRACE_TICKS = 12;
+    private static final int EAT_INIT_SETTLE_TICKS = 2;
     private static final int EAT_TARGET_FOOD_LEVEL = 18;
     private static final int RESUME_SETTLE_TICKS = 2;
     private static final int MAX_REPAIR_TICKS = 120;
@@ -113,6 +114,9 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
     private int eatTrackedSlot = -1;
     private int eatPingGraceTicks = 0;
     private int eatSessionStartFood = 0;
+    private int eatUseAttempts = 0;
+    private int eatSettleTicks = 0;
+    private String eatTrackedItemId = "";
     private MineProcess.ResumeSnapshot savedMineResume = null;
     private int settleResumeTicks = 0;
     private long tickCounter = 0L;
@@ -250,10 +254,12 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
                 this.eatStarted = false;
                 this.eatPingGraceTicks = 0;
                 this.eatTrackedSlot = -1;
+                this.eatUseAttempts = 0;
+                this.eatSettleTicks = EAT_INIT_SETTLE_TICKS;
+                this.eatTrackedItemId = "";
                 this.eatSessionStartFood = player.getFoodData().getFoodLevel();
                 if (this.savedMineResume == null && macaloton.getMineProcess() instanceof MineProcess mineProcess && mineProcess.isActive()) {
-                    this.savedMineResume = mineProcess.captureResumeSnapshot();
-                    mineProcess.onLostControl();
+                    this.savedMineResume = mineProcess.suspendForMaintenance();
                 }
                 macaloton.getPathingBehavior().suspendForMaintenance();
                 String startAction = nextMode == MaintenancePlanner.Mode.EATING ? "EATING_START" : "start";
@@ -264,9 +270,17 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
             this.activeMode = nextMode;
         }
 
-        if (this.activeMode == MaintenancePlanner.Mode.EATING && this.modeTicks >= MAX_EAT_TICKS) {
-            recordHistory("maintenance", "EATING_TIMEOUT", "ticks=" + this.modeTicks + ",grace=" + this.eatPingGraceTicks, -0.2);
-            logDirect("[Maintenance] Eating timed out after " + this.modeTicks + " ticks (food=" + player.getFoodData().getFoodLevel() + "/20).");
+        if (this.activeMode == MaintenancePlanner.Mode.EATING && this.modeTicks >= MAX_EAT_TICKS && !player.isUsingItem()) {
+            int curSlot = this.eatTrackedSlot >= 0 ? this.eatTrackedSlot : player.getInventory().getSelectedSlot();
+            int curCount = (curSlot >= 0 && curSlot < 36) ? player.getInventory().getItem(curSlot).getCount() : 0;
+            boolean guiOpen = ctx.minecraft() != null && ctx.minecraft().gui != null && ctx.minecraft().gui.screen() != null;
+            String diag = String.format(
+                    "item=%s,slot=%d,count=%d->%d,food=%d/20,using=%s,gui=%s,attempts=%d",
+                    this.eatTrackedItemId, curSlot, this.eatInitialStackCount, curCount,
+                    player.getFoodData().getFoodLevel(), player.isUsingItem(), guiOpen, this.eatUseAttempts
+            );
+            recordHistory("maintenance", "EATING_TIMEOUT", diag, -0.2);
+            logDirect("[Maintenance] Eating timed out (" + diag + ").");
             this.eatTimeoutCooldownUntilTick = this.tickCounter + 60L;
             restoreDisplacedState();
             this.activeMode = MaintenancePlanner.Mode.IDLE;
@@ -387,6 +401,11 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
             this.eatInitialFoodLevel = player.getFoodData().getFoodLevel();
             this.eatInitialStackCount = inv.getItem(hotbarSlot).getCount();
             this.eatTrackedSlot = hotbarSlot;
+            this.eatTrackedItemId = best.itemId();
+        }
+        if (this.eatSettleTicks > 0) {
+            this.eatSettleTicks--;
+            return new PathingCommand(null, PathingCommandType.REQUEST_PAUSE);
         }
 
         EatingStepState step = evaluateEatingStep(
@@ -428,6 +447,7 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
             ctx.playerController().syncHeldItem();
             ctx.playerController().processRightClick(player, ctx.world(), InteractionHand.MAIN_HAND);
             this.eatStarted = true;
+            this.eatUseAttempts++;
         }
         return new PathingCommand(null, PathingCommandType.REQUEST_PAUSE);
     }
@@ -466,12 +486,17 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
         if (this.savedHotbarSlot == null) {
             this.savedHotbarSlot = inv.getSelectedSlot();
         }
-        inv.setSelectedSlot(bottleSlot);
+        if (inv.getSelectedSlot() != bottleSlot) {
+            inv.setSelectedSlot(bottleSlot);
+            ctx.playerController().syncHeldItem();
+        }
         macaloton.getLookBehavior().updateTarget(new Rotation(ctx.playerRotations().getYaw(), 85.0f), true);
 
         if (this.throwCooldown > 0) {
             this.throwCooldown--;
         } else {
+            ctx.playerController().syncHeldItem();
+            ctx.playerController().processRightClick(player, ctx.world(), InteractionHand.MAIN_HAND);
             macaloton.getInputOverrideHandler().setInputForceState(Input.CLICK_RIGHT, true);
             this.throwCooldown = BOTTLE_THROW_COOLDOWN_TICKS;
         }
@@ -565,6 +590,9 @@ public final class MaintenanceProcess extends MacalotonProcessHelper {
         this.eatInitialStackCount = 0;
         this.eatTrackedSlot = -1;
         this.eatPingGraceTicks = 0;
+        this.eatUseAttempts = 0;
+        this.eatSettleTicks = 0;
+        this.eatTrackedItemId = "";
         hotbarLockActive = false;
         releaseUseKey();
     }

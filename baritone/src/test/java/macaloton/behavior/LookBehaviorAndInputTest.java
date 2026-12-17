@@ -105,7 +105,8 @@ public class LookBehaviorAndInputTest {
                     false,
                     smoothLook,
                     false,
-                    smoothLookTicks
+                    smoothLookTicks,
+                    0.5
             );
             visualYaw = updatedVisual.getYaw();
             visualPitch = updatedVisual.getPitch();
@@ -121,9 +122,18 @@ public class LookBehaviorAndInputTest {
             }
         }
 
-        // After 10 ticks, visual yaw reaches the target cleanly
-        assertTrue("Visual yaw should finish easing by smoothLookTicks",
-                new Rotation(visualYaw, visualPitch).isReallyCloseTo(target));
+        // After 10 ticks, visual yaw has eased smoothly toward target; 5 more ticks finishes damped convergence
+        assertTrue("Visual yaw should ease close to target",
+                Math.abs(Rotation.normalizeYaw(visualYaw - target.getYaw())) < 1.5f);
+        for (int tick = 0; tick < 6; tick++) {
+            Rotation prevVisual = new Rotation(visualYaw, visualPitch);
+            Rotation updatedVisual = controller.onTargetPost(
+                    prevVisual, target, false, smoothLook, false, smoothLookTicks, 0.5);
+            visualYaw = updatedVisual.getYaw();
+            visualPitch = updatedVisual.getPitch();
+        }
+        assertTrue("Visual yaw should converge after damped settling",
+                Math.abs(Rotation.normalizeYaw(visualYaw - target.getYaw())) < 0.1f);
 
         // When Macaloton goes idle (no target on tick), smooth look override releases cleanly
         controller.onIdlePost();
@@ -156,5 +166,16 @@ public class LookBehaviorAndInputTest {
         float posTie = LookBehavior.stepMouseAngle(45.0f, 45.075f, true, sensitivity);
         float posTieStep2 = LookBehavior.stepMouseAngle(posTie, 45.075f, true, sensitivity);
         assertTrue("Positive half-pixel tie stalled", Math.abs(posTieStep2 - 45.075f) < 1e-4f);
+    }
+
+    @Test
+    public void dampAngleWrapsAcross180SeamWithoutSnapping() {
+        // Crossing +-180 seam: 175 -> -175 is +10 deg; at factor=0.35 it steps to 178.5 (not backward toward 0)
+        float stepped = LookBehavior.dampAngle(175.0f, -175.0f, 0.35f, true);
+        assertEquals(178.5f, stepped, 1e-4f);
+
+        // Pitch clamps cleanly within [-90, 90]
+        float pitchStep = LookBehavior.dampAngle(0.0f, 40.0f, 0.25f, false);
+        assertEquals(10.0f, pitchStep, 1e-4f);
     }
 }

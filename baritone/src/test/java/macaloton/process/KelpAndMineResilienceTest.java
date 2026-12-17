@@ -127,4 +127,34 @@ public class KelpAndMineResilienceTest {
         );
         assertTrue(noneInRange.isEmpty());
     }
+
+    @Test
+    public void safePaletteReadRetriesTransientMissingPaletteAndResumeDescribeUsesShortIds() {
+        java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger();
+        net.minecraft.world.level.block.state.BlockState recovered = macaloton.utils.BlockStateInterface.safePaletteRead(() -> {
+            if (attempts.getAndIncrement() == 0) {
+                throw new net.minecraft.world.level.chunk.MissingPaletteEntryException(12);
+            }
+            return Blocks.DEEPSLATE_DIAMOND_ORE.defaultBlockState();
+        });
+        assertEquals(Blocks.DEEPSLATE_DIAMOND_ORE.defaultBlockState(), recovered);
+        assertEquals(2, attempts.get());
+
+        // Persistent MissingPaletteEntryException returns null instead of crashing A*
+        net.minecraft.world.level.block.state.BlockState fallback = macaloton.utils.BlockStateInterface.safePaletteRead(() -> {
+            throw new net.minecraft.world.level.chunk.MissingPaletteEntryException(12);
+        });
+        assertNull(fallback);
+
+        // ResumeSnapshot.describe() emits short block IDs instead of BlockOptionalMeta{...}
+        macaloton.api.utils.BlockOptionalMeta p1 = new macaloton.api.utils.BlockOptionalMeta(Blocks.DEEPSLATE_DIAMOND_ORE);
+        macaloton.api.utils.BlockOptionalMeta p2 = new macaloton.api.utils.BlockOptionalMeta(Blocks.DEEPSLATE_REDSTONE_ORE);
+        macaloton.api.utils.BlockOptionalMeta p3 = new macaloton.api.utils.BlockOptionalMeta(Blocks.DEEPSLATE_GOLD_ORE);
+        MineProcess.ResumeSnapshot snap = new MineProcess.ResumeSnapshot(
+                0,
+                new macaloton.api.utils.BlockOptionalMetaLookup(p1, p2, p3),
+                java.util.List.of(p1, p2, p3)
+        );
+        assertEquals("deepslate_diamond_ore > deepslate_redstone_ore > deepslate_gold_ore", snap.describe());
+    }
 }

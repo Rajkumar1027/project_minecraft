@@ -127,6 +127,12 @@ public class SwimAndBreathTest {
         }
         // Pulse ends and resets window
         assertFalse(tracker.step(true, 10.52, 50.02, 20.5));
+
+        // Stall tracker must be suppressed while actively breaking a submerged block
+        assertTrue(Movement.shouldSuppressStallTracker(true, false, false));
+        assertTrue(Movement.shouldSuppressStallTracker(false, true, false));
+        assertTrue(Movement.shouldSuppressStallTracker(false, false, true));
+        assertFalse(Movement.shouldSuppressStallTracker(false, false, false));
     }
 
     @Test

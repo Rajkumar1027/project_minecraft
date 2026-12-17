@@ -112,7 +112,8 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
                             this.target.mode == Target.Mode.SERVER,
                             useSmoothLook,
                             fallFlying,
-                            bufferLimit
+                            bufferLimit,
+                            Macaloton.settings().smoothLookFactor.value
                     );
                     if (visualRotation != null) {
                         ctx.player().setYRot(visualRotation.getYaw());
@@ -172,6 +173,9 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
         private final Deque<Float> smoothPitchBuffer = new ArrayDeque<>();
         private Rotation serverRotation;
         private boolean smoothLookOverrideActive;
+        private boolean hasDampedState;
+        private float dampedYaw;
+        private float dampedPitch;
 
         void recordServerRotation(Rotation rotation) {
             this.serverRotation = rotation;
@@ -183,7 +187,8 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
                 boolean serverMode,
                 boolean useSmoothLook,
                 boolean fallFlying,
-                int bufferLimit
+                int bufferLimit,
+                double smoothFactor
         ) {
             int limit = Math.max(1, bufferLimit);
             if (useSmoothLook && this.smoothYawBuffer.isEmpty()) {
@@ -202,17 +207,25 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
             }
             if (serverMode) {
                 this.smoothLookOverrideActive = false;
+                this.hasDampedState = false;
                 return prevRotation;
             }
             if (useSmoothLook) {
                 this.smoothLookOverrideActive = true;
-                float smoothedYaw = smoothYawAverage(this.smoothYawBuffer, prevRotation.getYaw());
-                float updatedPitch = fallFlying
-                        ? smoothPitchAverage(this.smoothPitchBuffer, prevRotation.getPitch())
-                        : (this.serverRotation != null ? this.serverRotation.getPitch() : prevRotation.getPitch());
-                return new Rotation(smoothedYaw, updatedPitch);
+                float avgYaw = smoothYawAverage(this.smoothYawBuffer, prevRotation.getYaw());
+                float avgPitch = smoothPitchAverage(this.smoothPitchBuffer, prevRotation.getPitch());
+                float alpha = (float) Math.max(0.05, Math.min(1.0, smoothFactor));
+                if (!this.hasDampedState) {
+                    this.dampedYaw = prevRotation.getYaw();
+                    this.dampedPitch = prevRotation.getPitch();
+                    this.hasDampedState = true;
+                }
+                this.dampedYaw = dampAngle(this.dampedYaw, avgYaw, alpha, true);
+                this.dampedPitch = dampAngle(this.dampedPitch, avgPitch, alpha, false);
+                return new Rotation(this.dampedYaw, this.dampedPitch);
             }
             this.smoothLookOverrideActive = false;
+            this.hasDampedState = false;
             return null;
         }
 
@@ -222,6 +235,7 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
 
         void onIdlePost() {
             this.smoothLookOverrideActive = false;
+            this.hasDampedState = false;
             this.smoothYawBuffer.clear();
             this.smoothPitchBuffer.clear();
         }
@@ -238,6 +252,13 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
             // If freeLook and smoothLook override aren't active, just defer to the player's actual rotations
             return Optional.empty();
         }
+    }
+
+    static float dampAngle(float current, float target, float factor, boolean wrapYaw) {
+        float alpha = Math.max(0.05f, Math.min(1.0f, factor));
+        float delta = wrapYaw ? Rotation.normalizeYaw(target - current) : (target - current);
+        float next = current + delta * alpha;
+        return wrapYaw ? Rotation.normalizeYaw(next) : Math.max(-90.0f, Math.min(90.0f, next));
     }
 
     static float smoothYawAverage(Deque<Float> buffer, float fallback) {

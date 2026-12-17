@@ -824,6 +824,11 @@ public final class Settings {
     public final Setting<Integer> smoothLookTicks = new Setting<>(10);
 
     /**
+     * Damping factor (0.05-1.0) used by {@link #smoothLook} to ease yaw and pitch toward targets.
+     */
+    public final Setting<Double> smoothLookFactor = new Setting<>(0.35);
+
+    /**
      * When true, the player will remain with its existing look direction as often as possible.
      * Although, in some cases this can get it stuck, hence this setting to disable that behavior.
      */

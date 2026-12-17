@@ -57,14 +57,36 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
     public record ResumeSnapshot(
             int quantity,
             BlockOptionalMetaLookup filter,
-            List<BlockOptionalMeta> priorityTiers
+            List<BlockOptionalMeta> priorityTiers,
+            List<BlockPos> knownOreLocations,
+            List<BlockPos> blacklist,
+            BlockPos branchPoint,
+            GoalRunAway branchPointRunaway
     ) {
+        public ResumeSnapshot(int quantity, BlockOptionalMetaLookup filter, List<BlockOptionalMeta> priorityTiers) {
+            this(quantity, filter, priorityTiers, List.of(), List.of(), null, null);
+        }
+
         public String describe() {
             if (priorityTiers != null && !priorityTiers.isEmpty()) {
-                return priorityTiers.stream().map(Object::toString).collect(Collectors.joining(" > "));
+                return priorityTiers.stream()
+                        .map(MineProcess::shortBlockId)
+                        .collect(Collectors.joining(" > "));
             }
-            return filter == null ? "none" : filter.toString();
+            if (filter != null && filter.blocks() != null && !filter.blocks().isEmpty()) {
+                return filter.blocks().stream()
+                        .map(MineProcess::shortBlockId)
+                        .collect(Collectors.joining(", "));
+            }
+            return "none";
         }
+    }
+
+    public static String shortBlockId(BlockOptionalMeta bom) {
+        if (bom == null || bom.getBlock() == null) {
+            return "unknown";
+        }
+        return net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(bom.getBlock()).getPath();
     }
 
     private BlockOptionalMetaLookup filter;
@@ -95,11 +117,39 @@ public final class MineProcess extends MacalotonProcessHelper implements IMinePr
         if (this.filter == null) {
             return null;
         }
-        return new ResumeSnapshot(this.desiredQuantity, this.filter, List.copyOf(this.priorityTiers));
+        return new ResumeSnapshot(
+                this.desiredQuantity,
+                this.filter,
+                List.copyOf(this.priorityTiers),
+                this.knownOreLocations == null ? List.of() : List.copyOf(this.knownOreLocations),
+                this.blacklist == null ? List.of() : List.copyOf(this.blacklist),
+                this.branchPoint,
+                this.branchPointRunaway
+        );
+    }
+
+    public ResumeSnapshot suspendForMaintenance() {
+        ResumeSnapshot snapshot = captureResumeSnapshot();
+        this.filter = null;
+        return snapshot;
     }
 
     public void resumeFromSnapshot(ResumeSnapshot snapshot) {
         if (snapshot == null) {
+            return;
+        }
+        boolean hasWarmState = snapshot.knownOreLocations() != null && !snapshot.knownOreLocations().isEmpty();
+        if (hasWarmState) {
+            this.priorityTiers = snapshot.priorityTiers() == null ? List.of() : List.copyOf(snapshot.priorityTiers());
+            this.filter = expandFilterForKelp(snapshot.filter());
+            this.desiredQuantity = snapshot.quantity();
+            this.knownOreLocations = new ArrayList<>(snapshot.knownOreLocations());
+            this.blacklist = snapshot.blacklist() == null ? new ArrayList<>() : new ArrayList<>(snapshot.blacklist());
+            this.branchPoint = snapshot.branchPoint();
+            this.branchPointRunaway = snapshot.branchPointRunaway();
+            this.anticipatedDrops = new HashMap<>();
+            this.consecutiveCalcFailures = 0;
+            this.emptyRescanCount = 0;
             return;
         }
         if (snapshot.priorityTiers() != null && snapshot.priorityTiers().size() >= 2) {

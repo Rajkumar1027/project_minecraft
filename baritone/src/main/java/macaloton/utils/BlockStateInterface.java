@@ -32,6 +32,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.MissingPaletteEntryException;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 import java.util.Arrays;
@@ -185,12 +186,18 @@ public class BlockStateInterface {
             // which is a Long2ObjectOpenHashMap.get
             // see issue #113
             if (cached != null && cached.getPos().x() == x >> 4 && cached.getPos().z() == z >> 4) {
-                return getFromChunk(cached, x, y, z);
+                BlockState state = getFromChunkOrNull(cached.getSections(), x, y, z);
+                if (state != null) {
+                    return state;
+                }
             }
             LevelChunk chunk = provider.getChunk(x >> 4, z >> 4, ChunkStatus.FULL, false);
             if (chunk != null && !chunk.isEmpty()) {
                 prev = chunk;
-                return getFromChunk(chunk, x, y, z);
+                BlockState state = getFromChunkOrNull(chunk.getSections(), x, y, z);
+                if (state != null) {
+                    return state;
+                }
             }
         }
         // same idea here, skip the Long2ObjectOpenHashMap.get if at all possible
@@ -241,14 +248,40 @@ public class BlockStateInterface {
 
     // get the block at x,y,z from this chunk WITHOUT creating a single blockpos object
     public static BlockState getFromChunk(LevelChunk chunk, int x, int y, int z) {
+        if (chunk == null) {
+            return AIR;
+        }
         return getFromChunk(chunk.getSections(), x, y, z);
     }
 
     public static BlockState getFromChunk(LevelChunkSection[] sections, int x, int y, int z) {
-        LevelChunkSection section = sections[y >> 4];
-        if (section.hasOnlyAir()) {
+        BlockState state = getFromChunkOrNull(sections, x, y, z);
+        return state != null ? state : AIR;
+    }
+
+    public static BlockState getFromChunkOrNull(LevelChunkSection[] sections, int x, int y, int z) {
+        int sectionIdx = y >> 4;
+        if (sections == null || sectionIdx < 0 || sectionIdx >= sections.length) {
             return AIR;
         }
-        return section.getBlockState(x & 15, y & 15, z & 15);
+        LevelChunkSection section = sections[sectionIdx];
+        if (section == null || section.hasOnlyAir()) {
+            return AIR;
+        }
+        return safePaletteRead(() -> section.getBlockState(x & 15, y & 15, z & 15));
+    }
+
+    public static BlockState safePaletteRead(java.util.function.Supplier<BlockState> reader) {
+        if (reader == null) {
+            return null;
+        }
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                return reader.get();
+            } catch (MissingPaletteEntryException | IndexOutOfBoundsException ignored) {
+                // Concurrent PalettedContainer resize on main/Netty thread; retry once then fall back.
+            }
+        }
+        return null;
     }
 }
