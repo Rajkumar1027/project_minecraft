@@ -18,6 +18,7 @@
 package macaloton.freecam;
 
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.material.FogType;
 
 /**
  * Pure read-only client-side Freecam state and movement/smoothing controller.
@@ -356,5 +357,17 @@ public final class FreecamController {
             return 0.25;
         }
         return Math.max(0.05, Math.min(1.0, smoothFactor));
+    }
+
+    /**
+     * Resolves the camera {@link FogType} for {@code FogRenderer#getFogType}.
+     * Never returns {@link FogType#NONE} because MC 26.2 {@code FogRenderer#computeFogColor}
+     * throws {@code IllegalStateException: No color source environment found} for {@code NONE}.
+     */
+    public static FogType resolveCameraFogType(FogType original, boolean freecamActive, boolean hideSubmersionFog) {
+        if (freecamActive && hideSubmersionFog) {
+            return FogType.ATMOSPHERIC;
+        }
+        return original == FogType.NONE ? FogType.ATMOSPHERIC : original;
     }
 }

@@ -17,26 +17,27 @@
 
 package macaloton.launch.mixins;
 
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import macaloton.api.MacalotonAPI;
 import macaloton.freecam.FreecamController;
-import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.fog.FogRenderer;
 import net.minecraft.world.level.material.FogType;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Suppresses underwater/lava fog obstruction while the detached Freecam is inside fluids.
+ * Suppresses underwater/lava/powdered-snow fog obstruction while the detached Freecam is inside fluids
+ * by falling back to {@link FogType#ATMOSPHERIC} (never {@link FogType#NONE}, which has no FogEnvironment).
  */
 @Mixin(FogRenderer.class)
 public class MixinFogRenderer {
 
-    @Inject(method = "getFogType", at = @At("HEAD"), cancellable = true)
-    private void onGetFogType(Camera camera, CallbackInfoReturnable<FogType> cir) {
-        if (FreecamController.get().isActive() && MacalotonAPI.getSettings().freecamHideSubmersionFog.value) {
-            cir.setReturnValue(FogType.NONE);
-        }
+    @ModifyReturnValue(method = "getFogType", at = @At("RETURN"))
+    private FogType onGetFogType(FogType original) {
+        return FreecamController.resolveCameraFogType(
+                original,
+                FreecamController.get().isActive(),
+                MacalotonAPI.getSettings().freecamHideSubmersionFog.value
+        );
     }
 }

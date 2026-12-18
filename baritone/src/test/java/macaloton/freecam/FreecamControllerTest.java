@@ -20,6 +20,7 @@ package macaloton.freecam;
 import macaloton.config.MacalotonConfig;
 import macaloton.gui.MacalotonBotState;
 import macaloton.gui.MacalotonHudOverlay;
+import net.minecraft.world.level.material.FogType;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -124,5 +125,15 @@ public class FreecamControllerTest {
         assertTrue(badge.primaryLine().contains("MAINTENANCE"));
         assertTrue(badge.primaryLine().contains("FREECAM"));
         assertEquals(MacalotonBotState.MAINTENANCE, badge.state());
+    }
+
+    @Test
+    public void freecamFogTypeNeverReturnsNoneAndUsesAtmosphericWhenHidingSubmersion() {
+        assertEquals(FogType.ATMOSPHERIC, FreecamController.resolveCameraFogType(FogType.WATER, true, true));
+        assertEquals(FogType.ATMOSPHERIC, FreecamController.resolveCameraFogType(FogType.LAVA, true, true));
+        assertEquals(FogType.ATMOSPHERIC, FreecamController.resolveCameraFogType(FogType.POWDER_SNOW, true, true));
+        assertEquals(FogType.ATMOSPHERIC, FreecamController.resolveCameraFogType(FogType.NONE, true, false));
+        assertEquals(FogType.WATER, FreecamController.resolveCameraFogType(FogType.WATER, true, false));
+        assertEquals(FogType.LAVA, FreecamController.resolveCameraFogType(FogType.LAVA, false, true));
     }
 }
