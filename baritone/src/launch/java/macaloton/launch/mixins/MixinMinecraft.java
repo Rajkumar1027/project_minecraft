@@ -17,6 +17,7 @@
 
 package macaloton.launch.mixins;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import macaloton.api.MacalotonAPI;
 import macaloton.api.IMacaloton;
 import macaloton.api.event.events.PlayerUpdateEvent;
@@ -35,7 +36,6 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.Slice;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
@@ -163,7 +163,7 @@ public class MixinMinecraft {
                 ));
     }
 
-    @Redirect(
+    @ModifyExpressionValue(
             method = "tick",
             at = @At(
                     value = "INVOKE",
@@ -179,9 +179,10 @@ public class MixinMinecraft {
                             value = "CONSTANT",
                             args = "stringValue=Keybindings"
                     )
-            )
+            ),
+            require = 0
     )
-    private Screen passEvents(Gui gui) {
+    private Screen passEvents(Screen original) {
         // allow user input is only the primary macaloton
         try {
             if (player != null && !HookCircuitBreaker.global().isDisabled("MixinMinecraft")
@@ -191,7 +192,7 @@ public class MixinMinecraft {
         } catch (Throwable t) {
             HookCircuitBreaker.global().recordFailure("MixinMinecraft", t);
         }
-        return gui.screen();
+        return original;
     }
 
     @Inject(method = "startAttack", at = @At("HEAD"), cancellable = true)
