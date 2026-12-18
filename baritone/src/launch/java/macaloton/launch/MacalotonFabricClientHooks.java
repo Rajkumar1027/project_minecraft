@@ -36,6 +36,7 @@ public final class MacalotonFabricClientHooks {
 
     public static void register() {
         KeyMappingHelper.registerKeyMapping(MacalotonKeybinds.OPEN_GUI_KEY);
+        KeyMappingHelper.registerKeyMapping(MacalotonKeybinds.FREECAM_KEY);
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, HUD_ID, MacalotonHudOverlay::render);
     }
 }

@@ -1278,6 +1278,27 @@ public final class Settings {
     public final Setting<Boolean> mendingRepairEnabled = new Setting<>(true);
 
     /**
+     * Allow Macaloton to render a subtle HUD indicator and detach the client camera in read-only Freecam mode.
+     * Speed is adjustable via mouse wheel while Freecam is active.
+     */
+    public final Setting<Double> freecamSpeed = new Setting<>(0.75);
+
+    /**
+     * Exponential smoothing factor (0.05-1.0) for Freecam camera movement and rotation damping.
+     */
+    public final Setting<Double> freecamSmoothFactor = new Setting<>(0.25);
+
+    /**
+     * Automatically snap Freecam back to the player if damage is taken or the player is dying.
+     */
+    public final Setting<Boolean> freecamDisableOnDamage = new Setting<>(true);
+
+    /**
+     * Render the local player body from third-person perspective while Freecam is detached.
+     */
+    public final Setting<Boolean> freecamShowPlayerBody = new Setting<>(true);
+
+    /**
      * Minimum remaining durability fraction (0.0-1.0) triggering Mending auto-repair.
      */
     public final Setting<Double> mendingMinDurabilityFraction = new Setting<>(0.25);

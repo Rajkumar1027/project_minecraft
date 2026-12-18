@@ -63,6 +63,7 @@
 -keep class macaloton.shop.** { *; }
 -keep class macaloton.orders.** { *; }
 -keep class macaloton.gui.** { *; }
+-keep class macaloton.freecam.** { *; }
 -keep class macaloton.llm.dto.** { *; }
 
 # Keep readable class/method names for runtime, router, whisper, diagnostic, and safety stack traces

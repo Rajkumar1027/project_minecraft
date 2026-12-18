@@ -194,6 +194,27 @@ public class MixinMinecraft {
         return gui.screen();
     }
 
+    @Inject(method = "startAttack", at = @At("HEAD"), cancellable = true)
+    private void onFreecamStartAttack(org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        if (macaloton.freecam.FreecamController.get().isActive()) {
+            cir.setReturnValue(false);
+        }
+    }
+
+    @Inject(method = "startUseItem", at = @At("HEAD"), cancellable = true)
+    private void onFreecamStartUseItem(CallbackInfo ci) {
+        if (macaloton.freecam.FreecamController.get().isActive()) {
+            ci.cancel();
+        }
+    }
+
+    @Inject(method = "continueAttack", at = @At("HEAD"), cancellable = true)
+    private void onFreecamContinueAttack(boolean leftClick, CallbackInfo ci) {
+        if (macaloton.freecam.FreecamController.get().isActive()) {
+            ci.cancel();
+        }
+    }
+
     // TODO
     // FIXME
     // bradyfix

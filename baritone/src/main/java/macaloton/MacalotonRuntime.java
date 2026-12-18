@@ -31,6 +31,7 @@ import macaloton.config.MacalotonConfig;
 import macaloton.config.MacalotonConfigManager;
 import macaloton.diagnostics.BuildMetadata;
 import macaloton.diagnostics.MacalotonDiagnosticLog;
+import macaloton.freecam.FreecamController;
 import macaloton.gui.MacalotonBotState;
 import macaloton.gui.MacalotonKeybinds;
 import macaloton.gui.MacalotonScreen;
@@ -190,6 +191,35 @@ public class MacalotonRuntime {
         };
     }
 
+    public boolean toggleFreecam() {
+        return setFreecamEnabled(!FreecamController.get().isActive());
+    }
+
+    public boolean setFreecamEnabled(boolean enabled) {
+        FreecamController fc = FreecamController.get();
+        if (!enabled) {
+            fc.disable();
+            return false;
+        }
+        if (this.mc == null || this.mc.player == null || this.mc.level == null) {
+            fc.disable();
+            return false;
+        }
+        if (!fc.isActive()) {
+            LocalPlayer p = this.mc.player;
+            fc.enable(
+                    p.getX(),
+                    p.getEyeY(),
+                    p.getZ(),
+                    p.getYRot(),
+                    p.getXRot(),
+                    Macaloton.settings().freecamSpeed.value,
+                    p.hurtTime
+            );
+        }
+        return fc.isActive();
+    }
+
     public void openConfigScreen() {
         Runnable open = () -> {
             if (this.mc != null && this.mc.gui != null) {
@@ -222,18 +252,43 @@ public class MacalotonRuntime {
                             while (MacalotonKeybinds.consumeOpenGuiPress()) {
                                 mc.gui.setScreen(new MacalotonScreen(MacalotonRuntime.this));
                             }
+                            while (MacalotonKeybinds.consumeFreecamPress()) {
+                                toggleFreecam();
+                            }
                         } else {
                             while (MacalotonKeybinds.consumeOpenGuiPress()) {
                                 // drain queued clicks while another screen is open
                             }
+                            while (MacalotonKeybinds.consumeFreecamPress()) {
+                                // drain queued freecam presses while another screen is open
+                            }
                         }
                     });
+                    HookCircuitBreaker.global().runGuarded("MacalotonRuntime.freecam", () -> {
+                        FreecamController fc = FreecamController.get();
+                        if (fc.isActive()) {
+                            boolean disabled = fc.checkAutoDisable(
+                                    mc.player != null,
+                                    mc.level != null,
+                                    mc.player == null || mc.player.isDeadOrDying(),
+                                    Macaloton.settings().freecamDisableOnDamage.value,
+                                    mc.player != null ? mc.player.hurtTime : 0
+                            );
+                            if (!disabled) {
+                                boolean guiOpen = mc.gui != null && mc.gui.screen() != null;
+                                fc.tick(Macaloton.settings().freecamSmoothFactor.value, guiOpen);
+                            }
+                        }
+                    });
+                } else {
+                    FreecamController.get().disable();
                 }
             }
 
             @Override
             public void onWorldEvent(WorldEvent event) {
                 HookCircuitBreaker.global().runGuarded("MacalotonRuntime.world", () -> {
+                    FreecamController.get().disable();
                     if (event != null && event.getState() == EventState.POST) {
                         disconnectInFlight.set(false);
                     }

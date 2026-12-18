@@ -37,10 +37,21 @@ public final class MacalotonKeybinds {
             CATEGORY
     );
 
+    public static final KeyMapping FREECAM_KEY = new KeyMapping(
+            "key.macaloton.freecam",
+            InputConstants.Type.KEYSYM,
+            InputConstants.KEY_F6,
+            CATEGORY
+    );
+
     private MacalotonKeybinds() {
     }
 
     public static boolean consumeOpenGuiPress() {
         return OPEN_GUI_KEY.consumeClick();
+    }
+
+    public static boolean consumeFreecamPress() {
+        return FREECAM_KEY.consumeClick();
     }
 }

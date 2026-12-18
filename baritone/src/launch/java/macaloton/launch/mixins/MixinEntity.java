@@ -133,4 +133,12 @@ public class MixinEntity {
         }
         return false;
     }
+
+    @Inject(method = "turn", at = @At("HEAD"), cancellable = true)
+    private void onFreecamTurn(double yRotDelta, double xRotDelta, CallbackInfo ci) {
+        if (LocalPlayer.class.isInstance(this) && macaloton.freecam.FreecamController.get().isActive()) {
+            macaloton.freecam.FreecamController.get().onMouseLook(yRotDelta * 0.15, xRotDelta * 0.15);
+            ci.cancel();
+        }
+    }
 }

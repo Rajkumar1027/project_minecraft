@@ -22,6 +22,7 @@ import macaloton.MacalotonRuntime;
 import macaloton.api.IMacaloton;
 import macaloton.api.MacalotonAPI;
 import macaloton.config.MacalotonConfig;
+import macaloton.freecam.FreecamController;
 import macaloton.safety.HookCircuitBreaker;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
@@ -57,12 +58,22 @@ public final class MacalotonHudOverlay {
             long tokensUsed,
             int tokenBudget
     ) {
+        return formatBadgeLines(state, rlMode, tokensUsed, tokenBudget, false);
+    }
+
+    public static HudBadgeLines formatBadgeLines(
+            MacalotonBotState state,
+            MacalotonConfig.RlMode rlMode,
+            long tokensUsed,
+            int tokenBudget,
+            boolean freecamActive
+    ) {
         MacalotonBotState safeState = state == null ? MacalotonBotState.IDLE : state;
         MacalotonConfig.RlMode safeRlMode = rlMode == null ? MacalotonConfig.RlMode.OFF : rlMode;
         long safeUsed = Math.max(0L, tokensUsed);
         int safeBudget = Math.max(1, tokenBudget);
 
-        String primary = "MACALOTON | " + safeState.name();
+        String primary = "MACALOTON | " + safeState.name() + (freecamActive ? " | FREECAM" : "");
         String secondary = String.format(
                 Locale.ROOT,
                 "RL:%s | TOK:%d/%d",
@@ -99,7 +110,8 @@ public final class MacalotonHudOverlay {
                     runtime.resolveBotState(),
                     cfg.getRlMode(),
                     runtime.getTotalTokensUsed(),
-                    cfg.getTokenBudget()
+                    cfg.getTokenBudget(),
+                    FreecamController.get().isActive()
             );
 
             Font font = mc.font;

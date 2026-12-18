@@ -60,7 +60,7 @@ import static macaloton.api.command.IMacalotonChatControl.FORCE_COMMAND_PREFIX;
 public class MacalotonCommand extends Command {
 
     public static final String ROOT_NAME = "macaloton";
-    private static final List<String> SUBCOMMANDS = Arrays.asList("help", "status", "safety", "reload", "gui", "shop", "orders", "version", "commands", "stop");
+    private static final List<String> SUBCOMMANDS = Arrays.asList("help", "status", "safety", "reload", "gui", "freecam", "shop", "orders", "version", "commands", "stop");
 
     public MacalotonCommand(IMacaloton macaloton) {
         super(macaloton, ROOT_NAME);
@@ -137,6 +137,19 @@ public class MacalotonCommand extends Command {
                 String helpTarget = args.hasAny() ? "help " + args.getString() : "help";
                 this.macaloton.getCommandManager().execute(helpTarget);
                 break;
+            case "freecam":
+                args.requireMax(1);
+                String mode = args.hasAny() ? args.getString().toLowerCase(Locale.ROOT) : "toggle";
+                if (this.macaloton instanceof Macaloton impl) {
+                    boolean active = switch (mode) {
+                        case "on" -> impl.getMacalotonRuntime().setFreecamEnabled(true);
+                        case "off" -> impl.getMacalotonRuntime().setFreecamEnabled(false);
+                        case "toggle" -> impl.getMacalotonRuntime().toggleFreecam();
+                        default -> throw new CommandInvalidTypeException(args.consumed(), "on, off, or toggle");
+                    };
+                    logDirect("Freecam " + (active ? "enabled" : "disabled") + ".");
+                }
+                break;
             case "stop":
                 args.requireMax(0);
                 if (this.macaloton instanceof Macaloton impl) {
@@ -161,6 +174,7 @@ public class MacalotonCommand extends Command {
         logSubcommandLine(label, "safety", "Show or toggle command guardrails & survival failsafes (on|off)");
         logSubcommandLine(label, "reload", "Reload config/macaloton/config.json and secrets.json");
         logSubcommandLine(label, "gui", "Open Macaloton configuration and status screen");
+        logSubcommandLine(label, "freecam", "Toggle read-only client-side Freecam (on|off|toggle)");
         logSubcommandLine(label, "shop", "Inspect /shop status or run dryrun <item_id>");
         logSubcommandLine(label, "orders", "Inspect /orders status or trigger one-shot run");
         logSubcommandLine(label, "version", "Show Macaloton and Minecraft target version");
