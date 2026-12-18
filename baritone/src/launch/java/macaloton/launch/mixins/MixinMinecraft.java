@@ -55,6 +55,12 @@ public class MixinMinecraft {
 
     @Unique
     private BiFunction<EventState, TickEvent.Type, TickEvent> tickProvider;
+    @Unique
+    private boolean passEventsSeen = false;
+    @Unique
+    private int ticksWithoutPassEvents = 0;
+    @Unique
+    private boolean passEventsSkipLogged = false;
 
     @Inject(
             method = "<init>",
@@ -84,6 +90,15 @@ public class MixinMinecraft {
     private void runTick(CallbackInfo ci) {
         HookCircuitBreaker.global().runGuarded("MixinMinecraft", () -> {
             this.tickProvider = TickEvent.createNextProvider();
+            if (!this.passEventsSeen && !this.passEventsSkipLogged && this.player != null) {
+                this.ticksWithoutPassEvents++;
+                if (this.ticksWithoutPassEvents >= 10) {
+                    this.passEventsSkipLogged = true;
+                    org.slf4j.LoggerFactory.getLogger("Macaloton").warn(
+                            "[Macaloton] MixinMinecraft#passEvents was skipped (Gui#screen() likely redirected by another mod); GUI-open keybind passthrough inactive."
+                    );
+                }
+            }
 
             for (IMacaloton macaloton : MacalotonAPI.getProvider().getAllMacalotons()) {
                 TickEvent.Type type = macaloton.getPlayerContext().player() != null && macaloton.getPlayerContext().world() != null
@@ -183,6 +198,7 @@ public class MixinMinecraft {
             require = 0
     )
     private Screen passEvents(Screen original) {
+        this.passEventsSeen = true;
         // allow user input is only the primary macaloton
         try {
             if (player != null && !HookCircuitBreaker.global().isDisabled("MixinMinecraft")

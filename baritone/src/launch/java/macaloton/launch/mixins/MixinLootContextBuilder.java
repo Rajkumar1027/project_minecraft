@@ -17,6 +17,8 @@
 
 package macaloton.launch.mixins;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import macaloton.api.utils.BlockOptionalMeta;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerRegistries;
@@ -25,17 +27,16 @@ import net.minecraft.world.level.storage.loot.LootContext;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
 @Mixin(LootContext.Builder.class)
 public abstract class MixinLootContextBuilder {
 
     @Shadow public abstract ServerLevel getLevel();
 
-    @Redirect(method = "create", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;reloadableRegistries()Lnet/minecraft/server/ReloadableServerRegistries$Holder;"))
-    private ReloadableServerRegistries.Holder create(MinecraftServer instance) {
+    @WrapOperation(method = "create", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;reloadableRegistries()Lnet/minecraft/server/ReloadableServerRegistries$Holder;"))
+    private ReloadableServerRegistries.Holder create(MinecraftServer instance, Operation<ReloadableServerRegistries.Holder> original) {
         if (instance != null) {
-            return instance.reloadableRegistries();
+            return original.call(instance);
         }
         if (getLevel() instanceof BlockOptionalMeta.ServerLevelStub sls) {
             return sls.holder();

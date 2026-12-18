@@ -17,6 +17,7 @@
 
 package macaloton.launch.mixins;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import macaloton.api.MacalotonAPI;
 import macaloton.api.IMacaloton;
 import macaloton.api.event.events.RotationMoveEvent;
@@ -30,7 +31,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
@@ -67,18 +67,20 @@ public abstract class MixinLivingEntity extends Entity {
         });
     }
 
-    @Redirect(
+    @ModifyExpressionValue(
             method = "jumpFromGround",
             at = @At(
                     value = "INVOKE",
-                    target = "net/minecraft/world/entity/LivingEntity.getYRot()F"
+                    target = "Lnet/minecraft/world/entity/LivingEntity;getYRot()F"
             )
     )
-    private float overrideYaw(LivingEntity self) {
-        if (self instanceof LocalPlayer && MacalotonAPI.getProvider().getMacalotonForPlayer((LocalPlayer) (Object) this) != null) {
+    private float overrideYaw(float original) {
+        if ((Object) this instanceof LocalPlayer
+                && MacalotonAPI.getProvider().getMacalotonForPlayer((LocalPlayer) (Object) this) != null
+                && this.jumpRotationEvent != null) {
             return this.jumpRotationEvent.getYaw();
         }
-        return self.getYRot();
+        return original;
     }
 
     @Inject(

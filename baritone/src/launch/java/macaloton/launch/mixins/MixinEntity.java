@@ -17,6 +17,7 @@
 
 package macaloton.launch.mixins;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import macaloton.api.MacalotonAPI;
 import macaloton.api.IMacaloton;
 import macaloton.api.Settings;
@@ -29,7 +30,6 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Group;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.lang.invoke.MethodHandle;
@@ -91,30 +91,28 @@ public class MixinEntity {
         }
     }
 
-    @Redirect(
+    @ModifyExpressionValue(
             method = "updateSwimming",
             at = @At(
                     value = "INVOKE",
                     target = "Lnet/minecraft/world/entity/Entity;isUnderWater()Z"
             )
     )
-    // With LexForge both redirectors will fire. The results of both calls are or-ed and
-    // we do the same in both redirects, so this is correct, albeit a bit silly.
-    @Group(name="allowSwimStart", min=1, max=2)
-    private boolean allowSwimStart(Entity self) {
-        return overrideAllowSimming(self) || self.isUnderWater();
+    @Group(name = "allowSwimStart", min = 1, max = 2)
+    private boolean allowSwimStart(boolean original) {
+        return overrideAllowSimming((Entity) (Object) this) || original;
     }
 
-    @Redirect(
+    @ModifyExpressionValue(
             method = "updateSwimming",
             at = @At(
                     value = "INVOKE",
                     target = "Lnet/minecraft/world/entity/Entity;canStartSwimming()Z"
             )
     )
-    @Group(name="allowSwimStart")
-    private boolean allowSwimStartNeo(Entity self) throws Throwable {
-        return overrideAllowSimming(self) || (boolean) CAN_START_SWIMMING.invokeExact(self);
+    @Group(name = "allowSwimStart")
+    private boolean allowSwimStartNeo(boolean original) {
+        return overrideAllowSimming((Entity) (Object) this) || original;
     }
 
     @Unique

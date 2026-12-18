@@ -17,6 +17,9 @@
 
 package macaloton.launch.mixins;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import macaloton.api.MacalotonAPI;
 import macaloton.api.IMacaloton;
 import macaloton.api.event.events.PlayerUpdateEvent;
@@ -32,7 +35,6 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Group;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.lang.invoke.MethodHandle;
@@ -75,7 +77,7 @@ public class MixinClientPlayerEntity {
         }
     }
 
-    @Redirect(
+    @ModifyExpressionValue(
             method = "aiStep",
             at = @At(
                     value = "FIELD",
@@ -83,46 +85,43 @@ public class MixinClientPlayerEntity {
             )
     )
     @Group(name = "mayFly", min = 1, max = 1)
-    private boolean isAllowFlying(Abilities capabilities) {
+    private boolean isAllowFlying(boolean original) {
         IMacaloton macaloton = MacalotonAPI.getProvider().getMacalotonForPlayer((LocalPlayer) (Object) this);
         if (macaloton == null) {
-            return capabilities.mayfly;
+            return original;
         }
-        return !macaloton.getPathingBehavior().isPathing() && capabilities.mayfly;
+        return !macaloton.getPathingBehavior().isPathing() && original;
     }
 
-    @Redirect(
-        method = "aiStep",
-        at = @At(
-            value = "INVOKE",
-            target = "Lnet/minecraft/client/player/LocalPlayer;mayFly()Z"
-        )
+    @ModifyExpressionValue(
+            method = "aiStep",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/client/player/LocalPlayer;mayFly()Z"
+            )
     )
     @Group(name = "mayFly", min = 1, max = 1)
-    private boolean onMayFlyNeoforge(LocalPlayer instance) throws Throwable {
-        if (MAY_FLY == null) {
-            return instance != null && instance.getAbilities().mayfly;
-        }
+    private boolean onMayFlyNeoforge(boolean original) {
         IMacaloton macaloton = MacalotonAPI.getProvider().getMacalotonForPlayer((LocalPlayer) (Object) this);
         if (macaloton == null) {
-            return (boolean) MAY_FLY.invokeExact(instance);
+            return original;
         }
-        return !macaloton.getPathingBehavior().isPathing() && (boolean) MAY_FLY.invokeExact(instance);
+        return !macaloton.getPathingBehavior().isPathing() && original;
     }
 
-    @Redirect(
+    @ModifyExpressionValue(
             method = "aiStep",
             at = @At(
                     value = "INVOKE",
                     target = "Lnet/minecraft/world/entity/player/Input;sprint()Z"
             )
     )
-    private boolean redirectSprintInput(final Input instance) {
+    private boolean redirectSprintInput(final boolean original) {
         try {
             if (!HookCircuitBreaker.global().isDisabled("MixinClientPlayerEntity")) {
                 IMacaloton macaloton = MacalotonAPI.getProvider().getMacalotonForPlayer((LocalPlayer) (Object) this);
                 if (macaloton == null) {
-                    return instance.sprint();
+                    return original;
                 }
                 SprintStateEvent event = new SprintStateEvent();
                 macaloton.getGameEventHandler().onPlayerSprintState(event);
@@ -137,7 +136,7 @@ public class MixinClientPlayerEntity {
         } catch (Throwable t) {
             HookCircuitBreaker.global().recordFailure("MixinClientPlayerEntity", t);
         }
-        return instance.sprint();
+        return original;
     }
 
     @Inject(
@@ -155,18 +154,18 @@ public class MixinClientPlayerEntity {
         });
     }
 
-    @Redirect(
+    @WrapOperation(
             method = "aiStep",
             at = @At(
                     value = "INVOKE",
                     target = "Lnet/minecraft/client/player/LocalPlayer;tryToStartFallFlying()Z"
             )
     )
-    private boolean tryToStartFallFlying(final LocalPlayer instance) {
+    private boolean tryToStartFallFlying(final LocalPlayer instance, Operation<Boolean> original) {
         IMacaloton macaloton = MacalotonAPI.getProvider().getMacalotonForPlayer(instance);
         if (macaloton != null && macaloton.getPathingBehavior().isPathing()) {
             return false;
         }
-        return instance.tryToStartFallFlying();
+        return original.call(instance);
     }
 }
