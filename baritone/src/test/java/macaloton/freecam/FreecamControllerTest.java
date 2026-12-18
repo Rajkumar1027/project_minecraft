@@ -100,8 +100,15 @@ public class FreecamControllerTest {
         assertFalse(fc.isActive());
 
         // Death -> disables
-        fc.enable(0.0, 64.0, 0.0, 0.0f, 0.0f, 0.75, 0);
-        assertTrue(fc.checkAutoDisable(true, true, true, false, 0));
+        fc.enable(0.0, 64.0, 0.0, 0.0f, 0.0f, 0.75, 0, "minecraft:overworld");
+        assertTrue(fc.checkAutoDisable(true, true, true, false, 0, "minecraft:overworld"));
+        assertFalse(fc.isActive());
+
+        // Dimension change -> disables
+        fc.enable(0.0, 64.0, 0.0, 0.0f, 0.0f, 0.75, 0, "minecraft:overworld");
+        assertFalse(fc.checkAutoDisable(true, true, false, false, 0, "minecraft:overworld"));
+        assertTrue(fc.isActive());
+        assertTrue(fc.checkAutoDisable(true, true, false, false, 0, "minecraft:the_nether"));
         assertFalse(fc.isActive());
     }
 

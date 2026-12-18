@@ -51,4 +51,11 @@ public class MixinWorldRenderer {
             imacaloton.getGameEventHandler().onRenderPass(new RenderEvent(deltaTracker.getGameTimeDeltaPartialTick(false), poseStack, camera.projectionMatrix));
         }
     }
+
+    @Inject(method = "submitBlockOutline", at = @At("HEAD"), cancellable = true)
+    private void onFreecamSubmitBlockOutline(PoseStack poseStack, net.minecraft.client.renderer.SubmitNodeCollector submitNodeCollector, net.minecraft.client.renderer.state.level.LevelRenderState levelRenderState, CallbackInfo ci) {
+        if (macaloton.freecam.FreecamController.get().isActive()) {
+            ci.cancel();
+        }
+    }
 }

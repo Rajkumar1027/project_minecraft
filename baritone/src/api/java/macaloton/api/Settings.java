@@ -1299,6 +1299,11 @@ public final class Settings {
     public final Setting<Boolean> freecamShowPlayerBody = new Setting<>(true);
 
     /**
+     * Hide water/lava/powdered-snow camera submersion fog while inspecting caves in Freecam.
+     */
+    public final Setting<Boolean> freecamHideSubmersionFog = new Setting<>(true);
+
+    /**
      * Minimum remaining durability fraction (0.0-1.0) triggering Mending auto-repair.
      */
     public final Setting<Double> mendingMinDurabilityFraction = new Setting<>(0.25);

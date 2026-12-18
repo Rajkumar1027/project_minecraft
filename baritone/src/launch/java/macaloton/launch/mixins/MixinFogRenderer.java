@@ -17,6 +17,7 @@
 
 package macaloton.launch.mixins;
 
+import macaloton.api.MacalotonAPI;
 import macaloton.freecam.FreecamController;
 import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.fog.FogRenderer;
@@ -34,7 +35,7 @@ public class MixinFogRenderer {
 
     @Inject(method = "getFogType", at = @At("HEAD"), cancellable = true)
     private void onGetFogType(Camera camera, CallbackInfoReturnable<FogType> cir) {
-        if (FreecamController.get().isActive()) {
+        if (FreecamController.get().isActive() && MacalotonAPI.getSettings().freecamHideSubmersionFog.value) {
             cir.setReturnValue(FogType.NONE);
         }
     }

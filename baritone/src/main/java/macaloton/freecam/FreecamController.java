@@ -64,6 +64,7 @@ public final class FreecamController {
     private boolean inputDown;
 
     private int lastObservedHurtTime = 0;
+    private String lastObservedDimension = "";
 
     private FreecamController() {
     }
@@ -85,6 +86,10 @@ public final class FreecamController {
     }
 
     public void enable(double startX, double startY, double startZ, float startYaw, float startPitch, double initialSpeed, int currentHurtTime) {
+        enable(startX, startY, startZ, startYaw, startPitch, initialSpeed, currentHurtTime, "");
+    }
+
+    public void enable(double startX, double startY, double startZ, float startYaw, float startPitch, double initialSpeed, int currentHurtTime, String dimensionKey) {
         this.targetX = startX;
         this.targetY = startY;
         this.targetZ = startZ;
@@ -105,6 +110,7 @@ public final class FreecamController {
 
         this.speed = clampSpeed(initialSpeed);
         this.lastObservedHurtTime = currentHurtTime;
+        this.lastObservedDimension = dimensionKey == null ? "" : dimensionKey;
         clearInputs();
         this.active = true;
     }
@@ -198,14 +204,27 @@ public final class FreecamController {
             boolean disableOnDamage,
             int currentHurtTime
     ) {
+        return checkAutoDisable(hasPlayer, hasLevel, isDeadOrDying, disableOnDamage, currentHurtTime, this.lastObservedDimension);
+    }
+
+    public boolean checkAutoDisable(
+            boolean hasPlayer,
+            boolean hasLevel,
+            boolean isDeadOrDying,
+            boolean disableOnDamage,
+            int currentHurtTime,
+            String currentDimension
+    ) {
         if (!this.active) {
             return false;
         }
-        if (shouldAutoDisable(hasPlayer, hasLevel, isDeadOrDying, disableOnDamage, currentHurtTime, this.lastObservedHurtTime)) {
+        String dim = currentDimension == null ? "" : currentDimension;
+        if (shouldAutoDisable(hasPlayer, hasLevel, isDeadOrDying, disableOnDamage, currentHurtTime, this.lastObservedHurtTime, dim, this.lastObservedDimension)) {
             disable();
             return true;
         }
         this.lastObservedHurtTime = currentHurtTime;
+        this.lastObservedDimension = dim;
         return false;
     }
 
@@ -217,7 +236,23 @@ public final class FreecamController {
             int currentHurtTime,
             int previousHurtTime
     ) {
+        return shouldAutoDisable(hasPlayer, hasLevel, isDeadOrDying, disableOnDamage, currentHurtTime, previousHurtTime, "", "");
+    }
+
+    public static boolean shouldAutoDisable(
+            boolean hasPlayer,
+            boolean hasLevel,
+            boolean isDeadOrDying,
+            boolean disableOnDamage,
+            int currentHurtTime,
+            int previousHurtTime,
+            String currentDimension,
+            String previousDimension
+    ) {
         if (!hasPlayer || !hasLevel || isDeadOrDying) {
+            return true;
+        }
+        if (previousDimension != null && !previousDimension.isEmpty() && !previousDimension.equals(currentDimension)) {
             return true;
         }
         return disableOnDamage && currentHurtTime > 0 && currentHurtTime > previousHurtTime;

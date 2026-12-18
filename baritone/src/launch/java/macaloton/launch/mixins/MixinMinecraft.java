@@ -215,6 +215,13 @@ public class MixinMinecraft {
         }
     }
 
+    @Inject(method = "pickBlockOrEntity", at = @At("HEAD"), cancellable = true)
+    private void onFreecamPickBlockOrEntity(CallbackInfo ci) {
+        if (macaloton.freecam.FreecamController.get().isActive()) {
+            ci.cancel();
+        }
+    }
+
     // TODO
     // FIXME
     // bradyfix

@@ -207,6 +207,7 @@ public class MacalotonRuntime {
         }
         if (!fc.isActive()) {
             LocalPlayer p = this.mc.player;
+            String dimKey = this.mc.level.dimension().identifier().toString();
             fc.enable(
                     p.getX(),
                     p.getEyeY(),
@@ -214,7 +215,8 @@ public class MacalotonRuntime {
                     p.getYRot(),
                     p.getXRot(),
                     Macaloton.settings().freecamSpeed.value,
-                    p.hurtTime
+                    p.hurtTime,
+                    dimKey
             );
         }
         return fc.isActive();
@@ -267,12 +269,14 @@ public class MacalotonRuntime {
                     HookCircuitBreaker.global().runGuarded("MacalotonRuntime.freecam", () -> {
                         FreecamController fc = FreecamController.get();
                         if (fc.isActive()) {
+                            String dimKey = mc.level != null ? mc.level.dimension().identifier().toString() : "";
                             boolean disabled = fc.checkAutoDisable(
                                     mc.player != null,
                                     mc.level != null,
                                     mc.player == null || mc.player.isDeadOrDying(),
                                     Macaloton.settings().freecamDisableOnDamage.value,
-                                    mc.player != null ? mc.player.hurtTime : 0
+                                    mc.player != null ? mc.player.hurtTime : 0,
+                                    dimKey
                             );
                             if (!disabled) {
                                 boolean guiOpen = mc.gui != null && mc.gui.screen() != null;

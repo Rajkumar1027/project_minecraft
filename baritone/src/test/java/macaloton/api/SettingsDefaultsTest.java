@@ -43,6 +43,9 @@ public class SettingsDefaultsTest {
         assertTrue(settings.smoothLook.value);
         assertTrue(settings.acceptableThrowawayItems.value.contains(net.minecraft.world.level.block.Blocks.COBBLED_DEEPSLATE.asItem()));
         assertTrue(settings.allowPlugFlowingWater.value);
+        assertTrue(settings.freecamHideSubmersionFog.value);
+        assertTrue(settings.freecamDisableOnDamage.value);
+        assertTrue(settings.freecamShowPlayerBody.value);
 
         assertEquals(Integer.valueOf(10), settings.smoothLookTicks.defaultValue);
         assertEquals(Integer.valueOf(10), settings.smoothLookTicks.value);
