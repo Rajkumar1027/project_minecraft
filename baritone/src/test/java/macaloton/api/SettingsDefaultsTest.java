@@ -41,6 +41,8 @@ public class SettingsDefaultsTest {
 
         assertTrue(settings.smoothLook.defaultValue);
         assertTrue(settings.smoothLook.value);
+        assertTrue(settings.acceptableThrowawayItems.value.contains(net.minecraft.world.level.block.Blocks.COBBLED_DEEPSLATE.asItem()));
+        assertTrue(settings.allowPlugFlowingWater.value);
 
         assertEquals(Integer.valueOf(10), settings.smoothLookTicks.defaultValue);
         assertEquals(Integer.valueOf(10), settings.smoothLookTicks.value);

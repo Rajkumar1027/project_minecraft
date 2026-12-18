@@ -26,6 +26,7 @@ import macaloton.api.utils.*;
 import macaloton.api.utils.input.Input;
 import macaloton.behavior.PathingBehavior;
 import macaloton.process.BreathStateMachine;
+import macaloton.process.MaintenanceProcess;
 import macaloton.utils.BlockStateInterface;
 import java.util.*;
 import net.minecraft.core.BlockPos;
@@ -330,17 +331,36 @@ public abstract class Movement implements IMovement, MovementHelper {
                     ctx.player().position().y,
                     dest.y,
                     currentState.getStatus());
+            BlockStateInterface bsi = new BlockStateInterface(ctx);
+            boolean floorSolid = MovementHelper.canWalkOn(
+                    bsi,
+                    ctx.playerFeet().x,
+                    ctx.playerFeet().y - 1,
+                    ctx.playerFeet().z);
+            net.minecraft.world.level.block.state.BlockState headState = bsi.get0(ctx.playerFeet().above());
+            boolean headAir = headState.getFluidState().isEmpty()
+                    && MovementHelper.canWalkThrough(bsi, ctx.playerFeet().x, ctx.playerFeet().y + 1, ctx.playerFeet().z, headState);
+            boolean shallowOneBlockWater = FlowEscapePlanner.isShallowOneBlockWater(
+                    ctx.player().isInWater(),
+                    ctx.player().isUnderWater(),
+                    ctx.player().onGround(),
+                    headAir,
+                    floorSolid);
             boolean solidCeilingOverhead = hasSolidCeilingAbove(
-                    new BlockStateInterface(ctx),
+                    bsi,
                     ctx.playerFeet().x,
                     ctx.playerFeet().y,
                     ctx.playerFeet().z);
-            boolean divingOrOverhang = isDivingOrUnderOverhang(
+            boolean divingOrOverhang = !shallowOneBlockWater && isDivingOrUnderOverhang(
                     src.y,
                     dest.y,
                     ctx.player().isUnderWater(),
                     solidCeilingOverhead);
-            if (divingOrOverhang && !activelyBreaking && ctx.player().isInWater()) {
+            if (shallowOneBlockWater) {
+                currentState.setInput(Input.SPRINT, false);
+                ctx.player().setSprinting(false);
+                currentState.setInput(Input.JUMP, dest.y > src.y && !activelyBreaking);
+            } else if (divingOrOverhang && !activelyBreaking && ctx.player().isInWater()) {
                 currentState.setInput(Input.JUMP, false);
                 currentState.setInput(Input.SPRINT, true);
                 currentState.setInput(Input.MOVE_FORWARD, true);
@@ -378,28 +398,37 @@ public abstract class Movement implements IMovement, MovementHelper {
                 }
             }
             boolean stallActive = this.underwaterStallTracker.step(
-                    !activelyBreaking && currentState.getStatus() == MovementStatus.RUNNING && ctx.player().isInWater(),
+                    !activelyBreaking && currentState.getStatus() == MovementStatus.RUNNING && ctx.player().isInWater() && !shallowOneBlockWater,
                     ctx.player().position().x,
                     ctx.player().position().y,
                     ctx.player().position().z);
             if (stallActive && !activelyBreaking && !currentState.getTarget().hasToForceRotations()) {
-                Rotation centerRot = RotationUtils.calcRotationFromVec3d(
-                        ctx.playerHead(),
-                        VecUtils.getBlockPosCenter(dest),
-                        ctx.playerRotations());
-                StallRecoveryAction stallAction = computeUnderwaterStallAction(
-                        centerRot.getYaw(),
-                        centerRot.getPitch(),
-                        src.y,
-                        dest.y,
-                        solidCeilingOverhead);
-                currentState.setTarget(
-                        new MovementState.MovementTarget(new Rotation(stallAction.yaw(), stallAction.pitch()), false));
-                currentState.setInput(Input.JUMP, stallAction.forceJump());
-                currentState.setInput(Input.SPRINT, stallAction.forceSprint());
-                currentState.setInput(Input.MOVE_FORWARD, stallAction.forceForward());
-                if (stallAction.forceSprint()) {
-                    ctx.player().setSprinting(true);
+                boolean handledFlowEscape = false;
+                if (ctx.world() != null) {
+                    net.minecraft.world.phys.Vec3 flow = ctx.world().getFluidState(ctx.playerFeet()).getFlow(ctx.world(), ctx.playerFeet());
+                    if (Math.hypot(flow.x, flow.z) >= 0.05) {
+                        handledFlowEscape = tryFlowCornerPlugOrEscape(bsi, flow.x, flow.z);
+                    }
+                }
+                if (!handledFlowEscape) {
+                    Rotation centerRot = RotationUtils.calcRotationFromVec3d(
+                            ctx.playerHead(),
+                            VecUtils.getBlockPosCenter(dest),
+                            ctx.playerRotations());
+                    StallRecoveryAction stallAction = computeUnderwaterStallAction(
+                            centerRot.getYaw(),
+                            centerRot.getPitch(),
+                            src.y,
+                            dest.y,
+                            solidCeilingOverhead);
+                    currentState.setTarget(
+                            new MovementState.MovementTarget(new Rotation(stallAction.yaw(), stallAction.pitch()), false));
+                    currentState.setInput(Input.JUMP, stallAction.forceJump());
+                    currentState.setInput(Input.SPRINT, stallAction.forceSprint());
+                    currentState.setInput(Input.MOVE_FORWARD, stallAction.forceForward());
+                    if (stallAction.forceSprint()) {
+                        ctx.player().setSprinting(true);
+                    }
                 }
             }
         } else {
@@ -426,6 +455,87 @@ public abstract class Movement implements IMovement, MovementHelper {
         }
 
         return currentState.getStatus();
+    }
+
+    private boolean tryFlowCornerPlugOrEscape(BlockStateInterface bsi, double flowX, double flowZ) {
+        BetterBlockPos feet = ctx.playerFeet();
+        java.util.Set<BlockPos> protectedTargets = new java.util.HashSet<>();
+        protectedTargets.add(dest);
+        if (positionsToBreak != null) {
+            for (BetterBlockPos p : positionsToBreak) {
+                if (p != null) {
+                    protectedTargets.add(p);
+                }
+            }
+        }
+        java.util.List<FlowEscapePlanner.FluidNeighbor> neighbors = new java.util.ArrayList<>();
+        int[][] offsets = {
+                {0, 0, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1},
+                {1, 1, 0}, {-1, 1, 0}, {0, 1, 1}, {0, 1, -1}
+        };
+        for (int[] off : offsets) {
+            BlockPos p = new BlockPos(feet.x + off[0], feet.y + off[1], feet.z + off[2]);
+            net.minecraft.world.level.block.state.BlockState st = bsi.get0(p);
+            net.minecraft.world.level.material.FluidState fs = st.getFluidState();
+            boolean isWater = MovementHelper.isWater(st);
+            boolean isFlowing = MovementHelper.isFlowing(p.getX(), p.getY(), p.getZ(), st, bsi);
+            boolean hasSupport = MovementHelper.canWalkOn(bsi, p.getX(), p.getY() - 1, p.getZ())
+                    || MovementHelper.canWalkOn(bsi, p.getX() + 1, p.getY(), p.getZ())
+                    || MovementHelper.canWalkOn(bsi, p.getX() - 1, p.getY(), p.getZ())
+                    || MovementHelper.canWalkOn(bsi, p.getX(), p.getY(), p.getZ() + 1)
+                    || MovementHelper.canWalkOn(bsi, p.getX(), p.getY(), p.getZ() - 1);
+            boolean protectedBlk = st.getBlock() instanceof net.minecraft.world.level.block.ChestBlock
+                    || st.getBlock() instanceof net.minecraft.world.level.block.BaseRailBlock
+                    || st.getBlock() instanceof net.minecraft.world.level.block.TorchBlock
+                    || MovementHelper.isLava(st);
+            neighbors.add(new FlowEscapePlanner.FluidNeighbor(p, isWater, isFlowing, fs.getAmount(), hasSupport, protectedBlk));
+        }
+
+        BlockPos plugTarget = FlowEscapePlanner.selectUpstreamPlugTarget(feet, flowX, flowZ, neighbors, protectedTargets);
+        boolean canPlug = Macaloton.settings().allowPlugFlowingWater.value
+                && Macaloton.settings().allowPlace.value
+                && Macaloton.settings().allowPlaceInFluidsFlow.value
+                && !MaintenanceProcess.isHotbarLockActive()
+                && (macaloton instanceof macaloton.Macaloton impl && impl.getInventoryBehavior().hasGenericThrowaway());
+
+        int perpDx = (int) Math.round(-flowZ / Math.max(0.05, Math.hypot(flowX, flowZ)));
+        int perpDz = (int) Math.round(flowX / Math.max(0.05, Math.hypot(flowX, flowZ)));
+        boolean hasPerpOpen = (perpDx != 0 || perpDz != 0)
+                && MovementHelper.canWalkThrough(bsi, feet.x + perpDx, feet.y, feet.z + perpDz);
+        boolean canStepUp = MovementHelper.canWalkThrough(bsi, feet.x, feet.y + 2, feet.z)
+                && (MovementHelper.canWalkOn(bsi, feet.x + 1, feet.y, feet.z)
+                || MovementHelper.canWalkOn(bsi, feet.x - 1, feet.y, feet.z)
+                || MovementHelper.canWalkOn(bsi, feet.x, feet.y, feet.z + 1)
+                || MovementHelper.canWalkOn(bsi, feet.x, feet.y, feet.z - 1));
+
+        FlowEscapePlanner.CornerEscapeDecision decision = FlowEscapePlanner.selectCornerEscapeAction(
+                flowX, flowZ, plugTarget, canPlug, hasPerpOpen, perpDx, perpDz, canStepUp, false, Macaloton.settings().allowBreak.value);
+
+        if (decision.kind() == FlowEscapePlanner.EscapeKind.PLUG_UPSTREAM && decision.plugTarget() != null) {
+            MovementHelper.PlaceResult res = MovementHelper.attemptToPlaceABlock(currentState, macaloton, decision.plugTarget(), false, false);
+            if (res == MovementHelper.PlaceResult.READY_TO_PLACE) {
+                currentState.setInput(Input.CLICK_RIGHT, true);
+                return true;
+            }
+            if (res == MovementHelper.PlaceResult.ATTEMPTING) {
+                return true;
+            }
+        }
+        if (decision.kind() == FlowEscapePlanner.EscapeKind.PERPENDICULAR_STRAFE) {
+            BlockPos sideTarget = new BlockPos(feet.x + decision.strafeDx(), feet.y, feet.z + decision.strafeDz());
+            Rotation sideRot = RotationUtils.calcRotationFromVec3d(
+                    ctx.playerHead(), VecUtils.getBlockPosCenter(sideTarget), ctx.playerRotations());
+            currentState.setTarget(new MovementState.MovementTarget(new Rotation(sideRot.getYaw(), 10.0f), false));
+            currentState.setInput(Input.MOVE_FORWARD, true);
+            currentState.setInput(Input.SPRINT, true);
+            return true;
+        }
+        if (decision.kind() == FlowEscapePlanner.EscapeKind.JUMP_LEDGE) {
+            currentState.setInput(Input.JUMP, true);
+            currentState.setInput(Input.MOVE_FORWARD, true);
+            return true;
+        }
+        return false;
     }
 
     /**

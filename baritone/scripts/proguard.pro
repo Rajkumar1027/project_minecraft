@@ -84,6 +84,8 @@
 -keepnames class macaloton.process.MineProcess$ResumeSnapshot { <methods>; }
 -keepnames class macaloton.pathing.movement.MovementHelper { <methods>; }
 -keepnames class macaloton.pathing.movement.DiveMiningHelper { <methods>; }
+-keepnames class macaloton.pathing.movement.FlowEscapePlanner { <methods>; }
+-keepnames class macaloton.pathing.movement.FlowEscapePlanner$* { <methods>; }
 
 # Keep optional-mod schematic bridge classes and methods
 -keep class macaloton.utils.schematic.schematica.** { *; }

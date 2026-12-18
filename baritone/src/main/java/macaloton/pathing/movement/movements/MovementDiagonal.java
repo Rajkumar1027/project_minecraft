@@ -23,6 +23,7 @@ import macaloton.api.pathing.movement.MovementStatus;
 import macaloton.api.utils.BetterBlockPos;
 import macaloton.api.utils.input.Input;
 import macaloton.pathing.movement.CalculationContext;
+import macaloton.pathing.movement.FlowEscapePlanner;
 import macaloton.pathing.movement.Movement;
 import macaloton.pathing.movement.MovementHelper;
 import macaloton.pathing.movement.MovementState;
@@ -201,6 +202,13 @@ public class MovementDiagonal extends Movement {
             // Not even touching the blocks below
             multiplier = context.waterWalkSpeed;
             water = true;
+            if (context.world != null) {
+                net.minecraft.world.level.material.FluidState fs = startState.getFluidState();
+                if (!fs.isEmpty() && !fs.isSource()) {
+                    net.minecraft.world.phys.Vec3 flow = fs.getFlow(context.world, new BlockPos(x, y, z));
+                    multiplier += FlowEscapePlanner.computeFlowResistancePenalty(destX - x, destZ - z, flow.x, flow.z, context.flowingWaterHeadwindPenalty);
+                }
+            }
         }
         BlockState pb0 = context.get(x, y, destZ);
         BlockState pb2 = context.get(destX, y, z);

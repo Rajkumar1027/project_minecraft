@@ -89,6 +89,17 @@ public final class Settings {
     public final Setting<Boolean> allowPlaceInFluidsFlow = new Setting<>(true);
 
     /**
+     * Allow plugging upstream flowing water blocks in caves/tunnels using throwaway blocks when stalled or
+     * when flowing water blocks a mining path.
+     */
+    public final Setting<Boolean> allowPlugFlowingWater = new Setting<>(true);
+
+    /**
+     * Cost penalty added when moving directly against strong flowing water.
+     */
+    public final Setting<Double> flowingWaterHeadwindPenalty = new Setting<>(4.0);
+
+    /**
      * Allow Macaloton to move items in your inventory to your hotbar
      */
     public final Setting<Boolean> allowInventory = new Setting<>(false);
@@ -247,10 +258,12 @@ public final class Settings {
      * Blocks that Macaloton is allowed to place (as throwaway, for sneak bridging, pillaring, etc.)
      */
     public final Setting<List<Item>> acceptableThrowawayItems = new Setting<>(new ArrayList<>(Arrays.asList(
-            Blocks.DIRT.asItem(),
+            Blocks.COBBLED_DEEPSLATE.asItem(),
             Blocks.COBBLESTONE.asItem(),
+            Blocks.DIRT.asItem(),
             Blocks.NETHERRACK.asItem(),
-            Blocks.STONE.asItem()
+            Blocks.STONE.asItem(),
+            Blocks.TUFF.asItem()
     )));
 
     /**

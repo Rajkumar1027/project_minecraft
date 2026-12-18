@@ -87,6 +87,7 @@ public class CalculationContext {
     public final boolean allowWalkOnMagmaBlocks;
     public final boolean hasAquaAffinity;
     public final boolean diveMining;
+    public final double flowingWaterHeadwindPenalty;
     public final BetterWorldBorder worldBorder;
     // world.dimensionType() goes through a Holder and we were calling it twice per block. per block!
     public final int minY;
@@ -171,6 +172,7 @@ public class CalculationContext {
         this.allowWalkOnMagmaBlocks = Macaloton.settings().allowWalkOnMagmaBlocks.value;
         this.hasAquaAffinity = hasAquaAffinity(macaloton.getPlayerContext() != null ? macaloton.getPlayerContext().player() : null);
         this.diveMining = Macaloton.settings().diveMining.value;
+        this.flowingWaterHeadwindPenalty = Macaloton.settings().flowingWaterHeadwindPenalty.value;
         // why cache these things here, why not let the movements just get directly from settings?
         // because if some movements are calculated one way and others are calculated another way,
         // then you get a wildly inconsistent path that isn't optimal for either scenario.

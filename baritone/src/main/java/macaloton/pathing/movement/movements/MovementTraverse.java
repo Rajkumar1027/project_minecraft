@@ -26,6 +26,7 @@ import macaloton.api.utils.RotationUtils;
 import macaloton.api.utils.VecUtils;
 import macaloton.api.utils.input.Input;
 import macaloton.pathing.movement.CalculationContext;
+import macaloton.pathing.movement.FlowEscapePlanner;
 import macaloton.pathing.movement.Movement;
 import macaloton.pathing.movement.MovementHelper;
 import macaloton.pathing.movement.MovementState;
@@ -87,6 +88,13 @@ public class MovementTraverse extends Movement {
             if (MovementHelper.isWater(pb0) || MovementHelper.isWater(pb1)) {
                 WC = context.waterWalkSpeed;
                 water = true;
+                if (context.world != null) {
+                    net.minecraft.world.level.material.FluidState fs = context.get(x, y, z).getFluidState();
+                    if (!fs.isEmpty() && !fs.isSource()) {
+                        net.minecraft.world.phys.Vec3 flow = fs.getFlow(context.world, new BlockPos(x, y, z));
+                        WC += FlowEscapePlanner.computeFlowResistancePenalty(destX - x, destZ - z, flow.x, flow.z, context.flowingWaterHeadwindPenalty);
+                    }
+                }
             } else {
                 if (destOn.getBlock() == Blocks.SOUL_SAND) {
                     WC += (WALK_ONE_OVER_SOUL_SAND_COST - WALK_ONE_BLOCK_COST) / 2;

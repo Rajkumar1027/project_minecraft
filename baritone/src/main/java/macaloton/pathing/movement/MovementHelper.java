@@ -251,7 +251,9 @@ public interface MovementHelper extends ActionCosts, Helper {
         FluidState fluidState = state.getFluidState();
         if (!fluidState.isEmpty()) {
             if (isFlowing(x, y, z, state, bsi)) {
-                return false;
+                return Macaloton.settings().diveMining.value
+                        && !Macaloton.settings().assumeWalkOnWater.value
+                        && fluidState.getType() instanceof WaterFluid;
             }
             // Everything after this point has to be a special case as it relies on the water not being flowing, which means a special case is needed.
             if (Macaloton.settings().assumeWalkOnWater.value) {
