@@ -18,7 +18,6 @@
 package macaloton.launch.mixins;
 
 import macaloton.freecam.FreecamController;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.client.player.ClientInput;
 import net.minecraft.client.player.KeyboardInput;
@@ -32,8 +31,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Captures manual WASD/Space/Shift inputs for Freecam and zeroes out manual player movement
- * so Freecam never moves LocalPlayer while active.
+ * Zeroes out manual player movement on {@link KeyboardInput} while Freecam is active
+ * (when no bot task has replaced {@code player.input} with {@code PlayerMovementInput}).
+ * Freecam key sampling itself runs in {@code MacalotonRuntime} so it works during bot pathing too.
  */
 @Mixin(KeyboardInput.class)
 public class MixinKeyboardInput extends ClientInput {
@@ -44,23 +44,8 @@ public class MixinKeyboardInput extends ClientInput {
 
     @Inject(method = "tick", at = @At("TAIL"))
     private void onKeyboardTick(CallbackInfo ci) {
-        FreecamController fc = FreecamController.get();
-        if (!fc.isActive()) {
+        if (!FreecamController.get().isActive()) {
             return;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        boolean guiOpen = mc != null && mc.gui != null && mc.gui.screen() != null;
-        if (guiOpen || this.options == null) {
-            fc.clearInputs();
-        } else {
-            fc.captureInputs(
-                    this.options.keyUp.isDown(),
-                    this.options.keyDown.isDown(),
-                    this.options.keyLeft.isDown(),
-                    this.options.keyRight.isDown(),
-                    this.options.keyJump.isDown(),
-                    this.options.keyShift.isDown()
-            );
         }
         this.keyPresses = Input.EMPTY;
         this.moveVector = Vec2.ZERO;

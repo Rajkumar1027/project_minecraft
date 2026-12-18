@@ -136,4 +136,45 @@ public class FreecamControllerTest {
         assertEquals(FogType.WATER, FreecamController.resolveCameraFogType(FogType.WATER, true, false));
         assertEquals(FogType.LAVA, FreecamController.resolveCameraFogType(FogType.LAVA, false, true));
     }
+
+    @Test
+    public void freecamMovesIndependentlyWhileBotPlayerMovementInputIsActive() {
+        // Simulate InputOverrideHandler forcing MOVE_FORWARD + JUMP for #mine while Freecam is active
+        java.util.EnumSet<macaloton.api.utils.input.Input> forced = java.util.EnumSet.of(
+                macaloton.api.utils.input.Input.MOVE_FORWARD,
+                macaloton.api.utils.input.Input.JUMP
+        );
+        macaloton.api.utils.IInputOverrideHandler stubHandler = new macaloton.api.utils.IInputOverrideHandler() {
+            @Override
+            public boolean isInputForcedDown(macaloton.api.utils.input.Input input) {
+                return forced.contains(input);
+            }
+
+            @Override
+            public void setInputForceState(macaloton.api.utils.input.Input input, boolean f) {
+            }
+
+            @Override
+            public void clearAllKeys() {
+            }
+        };
+
+        macaloton.utils.PlayerMovementInput botInput = new macaloton.utils.PlayerMovementInput(stubHandler);
+        botInput.tick();
+        assertTrue(botInput.keyPresses.forward());
+        assertTrue(botInput.keyPresses.jump());
+
+        // Freecam samples user keys directly (e.g. moving UP + LEFT) without touching botInput
+        FreecamController fc = FreecamController.createForTest();
+        fc.enable(0.0, 64.0, 0.0, 0.0f, 0.0f, 1.0, 0, "minecraft:overworld");
+        fc.captureInputs(false, false, true, false, true, false);
+        fc.tick(1.0, false);
+
+        assertTrue("Freecam should move +X (left)", fc.getX() > 0.5);
+        assertTrue("Freecam should move +Y (up)", fc.getY() > 64.5);
+        // Bot input overrides remain completely untouched
+        botInput.tick();
+        assertTrue(botInput.keyPresses.forward());
+        assertTrue(botInput.keyPresses.jump());
+    }
 }

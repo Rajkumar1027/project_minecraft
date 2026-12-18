@@ -280,6 +280,18 @@ public class MacalotonRuntime {
                             );
                             if (!disabled) {
                                 boolean guiOpen = mc.gui != null && mc.gui.screen() != null;
+                                if (guiOpen || mc.options == null) {
+                                    fc.clearInputs();
+                                } else {
+                                    fc.captureInputs(
+                                            mc.options.keyUp.isDown(),
+                                            mc.options.keyDown.isDown(),
+                                            mc.options.keyLeft.isDown(),
+                                            mc.options.keyRight.isDown(),
+                                            mc.options.keyJump.isDown(),
+                                            mc.options.keyShift.isDown()
+                                    );
+                                }
                                 fc.tick(Macaloton.settings().freecamSmoothFactor.value, guiOpen);
                             }
                         }
