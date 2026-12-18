@@ -19,10 +19,12 @@ package macaloton.orders;
 
 import macaloton.Macaloton;
 import macaloton.MacalotonRuntime;
+import macaloton.api.utils.Helper;
 import macaloton.config.MacalotonConfig;
 import macaloton.process.BreathRecoveryProcess;
 import macaloton.process.BreathStateMachine;
 import macaloton.state.MacalotonStateSnapshot;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.player.LocalPlayer;
@@ -30,6 +32,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
@@ -49,12 +52,12 @@ import java.util.Locale;
 public final class OrdersNavigator {
 
     private static final double SAFE_HOSTILE_RADIUS = 12.0;
-    private static final int RETRY_COOLDOWN_TICKS = 100;
 
     private final OrdersDepositStateMachine stateMachine = new OrdersDepositStateMachine();
     private long tickCounter = 0L;
     private long cooldownUntilTick = 0L;
     private int lastTickHurtTime = 0;
+    private String lastRunStatus = "Never";
 
     public OrdersDepositStateMachine.State getState() {
         return this.stateMachine.getState();
@@ -72,6 +75,15 @@ public final class OrdersNavigator {
         return this.stateMachine.getLastOutcomeReason();
     }
 
+    public String getLastRunStatus() {
+        return this.lastRunStatus;
+    }
+
+    public long getCooldownRemainingSeconds() {
+        long rem = Math.max(0L, this.cooldownUntilTick - this.tickCounter);
+        return (rem + 19L) / 20L;
+    }
+
     public boolean shouldTriggerAutomatically(
             Minecraft mc,
             Macaloton macaloton,
@@ -81,35 +93,46 @@ public final class OrdersNavigator {
         if (this.stateMachine.isBusy()) {
             return true;
         }
-        if (!gatheringActive || this.tickCounter < this.cooldownUntilTick) {
+        if (this.tickCounter < this.cooldownUntilTick) {
             return false;
         }
         MacalotonConfig cfg = runtime.getConfigManager().getConfig();
-        if (cfg == null || !cfg.isOrdersEffective()) {
+        if (cfg == null || !cfg.isOrdersEffective() || !cfg.getOrders().isAutoTrigger()) {
             return false;
         }
         MacalotonStateSnapshot snapshot = runtime.captureStateSnapshot();
         if (!OrdersDepositStateMachine.isFullnessTriggered(snapshot.inventory(), cfg)) {
             return false;
         }
-        String err = requestDeposit(mc, macaloton, runtime);
+        String err = requestDeposit(mc, macaloton, runtime, false);
         return err == null;
     }
 
     public String requestDeposit(Minecraft mc, Macaloton macaloton, MacalotonRuntime runtime) {
+        this.cooldownUntilTick = 0L;
+        return requestDeposit(mc, macaloton, runtime, false);
+    }
+
+    public String requestDeposit(Minecraft mc, Macaloton macaloton, MacalotonRuntime runtime, boolean dryRun) {
+        if (dryRun) {
+            this.cooldownUntilTick = 0L;
+        }
         MacalotonConfig cfg = runtime.getConfigManager().getConfig();
         MacalotonStateSnapshot snapshot = runtime.captureStateSnapshot();
         OrdersDepositStateMachine.OrdersSafetySnapshot safety = captureSafetySnapshot(mc, macaloton, runtime);
-        String err = this.stateMachine.startDeposit(cfg, snapshot.inventory(), safety);
+        String err = this.stateMachine.startDeposit(cfg, snapshot.inventory(), safety, dryRun);
         if (err == null) {
+            this.lastRunStatus = (dryRun ? "Dry-run: " : "Running: ")
+                    + (this.stateMachine.getActiveTargetPlayer().isBlank() ? "/orders" : "/orders " + this.stateMachine.getActiveTargetPlayer());
             runtime.getStateEventHistory().record(
                     "orders",
-                    "start",
+                    dryRun ? "dryrun_start" : "start",
                     this.stateMachine.getActiveTargetPlayer(),
                     0.0
             );
         } else {
-            this.cooldownUntilTick = this.tickCounter + RETRY_COOLDOWN_TICKS;
+            this.cooldownUntilTick = this.tickCounter + resolveCooldownTicks(cfg);
+            this.lastRunStatus = err;
             runtime.getStateEventHistory().record("orders", "rejected", err, 0.0);
         }
         return err;
@@ -132,6 +155,11 @@ public final class OrdersNavigator {
             return;
         }
 
+        MacalotonConfig cfg = runtime.getConfigManager().getConfig();
+        int clickDelayTicks = cfg != null
+                ? cfg.getOrders().getClickDelayTicks()
+                : MacalotonConfig.OrdersConfig.DEFAULT_CLICK_DELAY_TICKS;
+
         OrdersDepositStateMachine.OrdersSafetySnapshot safety = captureSafetySnapshot(mc, macaloton, runtime);
         OrdersDepositStateMachine.OrderMenuSnapshot menuSnapshot = captureOpenMenu(mc);
 
@@ -139,7 +167,7 @@ public final class OrdersNavigator {
                 safety,
                 menuSnapshot,
                 OrdersDepositStateMachine.DEFAULT_STEP_TIMEOUT_TICKS,
-                OrdersDepositStateMachine.DEFAULT_CLICK_COOLDOWN_TICKS,
+                clickDelayTicks,
                 OrdersDepositStateMachine.DEFAULT_MAX_STACKS_PER_RUN
         );
 
@@ -171,16 +199,35 @@ public final class OrdersNavigator {
 
         if (action.state() == OrdersDepositStateMachine.State.RESUMING
                 || action.state() == OrdersDepositStateMachine.State.ABORTED) {
-            this.cooldownUntilTick = this.tickCounter + RETRY_COOLDOWN_TICKS;
+            this.cooldownUntilTick = this.tickCounter + resolveCooldownTicks(cfg);
             boolean ok = action.state() == OrdersDepositStateMachine.State.RESUMING;
+            this.lastRunStatus = action.statusReason() == null || action.statusReason().isBlank()
+                    ? (ok ? "Completed" : "Aborted")
+                    : action.statusReason();
             runtime.getStateEventHistory().record(
                     "orders",
                     ok ? "completed" : "aborted",
-                    action.statusReason(),
+                    this.lastRunStatus,
                     ok ? this.stateMachine.getStacksTransferredThisRun() : -0.5
             );
+            if (cfg != null && cfg.getOrders().isSoundEnabled() && ok && mc.player != null) {
+                mc.player.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 0.6F, 1.15F);
+            }
+            if (cfg != null && cfg.getOrders().isChatMessagesEnabled()) {
+                Helper.HELPER.logDirect(
+                        "[Orders] " + this.lastRunStatus,
+                        ok ? ChatFormatting.GREEN : ChatFormatting.YELLOW
+                );
+            }
             this.stateMachine.resetToIdle();
         }
+    }
+
+    private static long resolveCooldownTicks(MacalotonConfig cfg) {
+        int seconds = cfg != null
+                ? cfg.getOrders().getCooldownSeconds()
+                : MacalotonConfig.OrdersConfig.DEFAULT_COOLDOWN_SECONDS;
+        return Math.max(20L, seconds * 20L);
     }
 
     private OrdersDepositStateMachine.OrdersSafetySnapshot captureSafetySnapshot(
@@ -198,7 +245,9 @@ public final class OrdersNavigator {
             );
         }
 
-        boolean inFluid = player.isInWater() || player.isInLava();
+        // Only treat lava or active dying as a fluid/survival blocker; shallow cave water is handled by breathTriggered.
+        boolean inFluid = player.isInLava();
+        boolean survivalTriggered = player.isDeadOrDying();
         boolean takingDamage = player.hurtTime > 0 && player.hurtTime != this.lastTickHurtTime;
         this.lastTickHurtTime = player.hurtTime;
 
@@ -220,7 +269,7 @@ public final class OrdersNavigator {
                 automationEnabled,
                 ordersEnabled,
                 false,
-                false,
+                survivalTriggered,
                 breathTriggered,
                 inFluid,
                 takingDamage,

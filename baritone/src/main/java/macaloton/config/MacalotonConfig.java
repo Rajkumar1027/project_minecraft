@@ -78,9 +78,17 @@ public class MacalotonConfig {
 
     public static class OrdersConfig {
         public static final double DEFAULT_FULLNESS_THRESHOLD = 0.85;
+        public static final boolean DEFAULT_AUTO_TRIGGER = true;
+        public static final int DEFAULT_CLICK_DELAY_TICKS = 2;
+        public static final int DEFAULT_COOLDOWN_SECONDS = 15;
+        public static final boolean DEFAULT_SOUND_ENABLED = true;
+        public static final boolean DEFAULT_CHAT_MESSAGES_ENABLED = true;
 
         @SerializedName("enabled")
         private boolean enabled = false;
+
+        @SerializedName("autoTrigger")
+        private boolean autoTrigger = DEFAULT_AUTO_TRIGGER;
 
         @SerializedName("targetPlayers")
         private List<String> targetPlayers = new ArrayList<>();
@@ -91,6 +99,18 @@ public class MacalotonConfig {
         @SerializedName("fullnessThreshold")
         private double fullnessThreshold = DEFAULT_FULLNESS_THRESHOLD;
 
+        @SerializedName("clickDelayTicks")
+        private int clickDelayTicks = DEFAULT_CLICK_DELAY_TICKS;
+
+        @SerializedName("cooldownSeconds")
+        private int cooldownSeconds = DEFAULT_COOLDOWN_SECONDS;
+
+        @SerializedName("soundEnabled")
+        private boolean soundEnabled = DEFAULT_SOUND_ENABLED;
+
+        @SerializedName("chatMessagesEnabled")
+        private boolean chatMessagesEnabled = DEFAULT_CHAT_MESSAGES_ENABLED;
+
         public OrdersConfig() {
         }
 
@@ -100,6 +120,14 @@ public class MacalotonConfig {
 
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+
+        public boolean isAutoTrigger() {
+            return autoTrigger;
+        }
+
+        public void setAutoTrigger(boolean autoTrigger) {
+            this.autoTrigger = autoTrigger;
         }
 
         public List<String> getTargetPlayers() {
@@ -126,12 +154,49 @@ public class MacalotonConfig {
             this.fullnessThreshold = fullnessThreshold;
         }
 
+        public int getClickDelayTicks() {
+            return Math.max(0, Math.min(20, clickDelayTicks));
+        }
+
+        public void setClickDelayTicks(int clickDelayTicks) {
+            this.clickDelayTicks = Math.max(0, Math.min(20, clickDelayTicks));
+        }
+
+        public int getCooldownSeconds() {
+            return Math.max(1, Math.min(300, cooldownSeconds));
+        }
+
+        public void setCooldownSeconds(int cooldownSeconds) {
+            this.cooldownSeconds = Math.max(1, Math.min(300, cooldownSeconds));
+        }
+
+        public boolean isSoundEnabled() {
+            return soundEnabled;
+        }
+
+        public void setSoundEnabled(boolean soundEnabled) {
+            this.soundEnabled = soundEnabled;
+        }
+
+        public boolean isChatMessagesEnabled() {
+            return chatMessagesEnabled;
+        }
+
+        public void setChatMessagesEnabled(boolean chatMessagesEnabled) {
+            this.chatMessagesEnabled = chatMessagesEnabled;
+        }
+
         public OrdersConfig copy() {
             OrdersConfig copy = new OrdersConfig();
             copy.setEnabled(this.enabled);
+            copy.setAutoTrigger(this.autoTrigger);
             copy.setTargetPlayers(this.getTargetPlayers());
             copy.setItems(this.getItems());
             copy.setFullnessThreshold(this.fullnessThreshold);
+            copy.setClickDelayTicks(this.getClickDelayTicks());
+            copy.setCooldownSeconds(this.getCooldownSeconds());
+            copy.setSoundEnabled(this.soundEnabled);
+            copy.setChatMessagesEnabled(this.chatMessagesEnabled);
             return copy;
         }
     }

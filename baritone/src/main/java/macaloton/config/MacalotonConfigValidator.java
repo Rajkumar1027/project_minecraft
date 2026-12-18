@@ -130,6 +130,19 @@ public final class MacalotonConfigValidator {
         return clean;
     }
 
+    public static String normalizeOrdersTargetBuyer(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String trimmed = raw.trim();
+        if (trimmed.regionMatches(true, 0, "/orders ", 0, 8)) {
+            trimmed = trimmed.substring(8).trim();
+        } else if (trimmed.equalsIgnoreCase("/orders")) {
+            trimmed = "";
+        }
+        return trimmed;
+    }
+
     /**
      * Validates order buyer target usernames. Buyers do NOT need to be on the owner allowlist;
      * any valid Minecraft username is accepted (e.g. server shop buyers like "jon").
@@ -141,10 +154,10 @@ public final class MacalotonConfigValidator {
             return clean;
         }
         for (String raw : rawTargets) {
-            if (raw == null || raw.isBlank()) {
+            String trimmed = normalizeOrdersTargetBuyer(raw);
+            if (trimmed.isBlank()) {
                 throw new IllegalArgumentException("Orders target username cannot be blank");
             }
-            String trimmed = raw.trim();
             if (!isValidMinecraftUsername(trimmed)) {
                 throw new IllegalArgumentException("Invalid orders target username '" + trimmed + "'");
             }
@@ -246,6 +259,8 @@ public final class MacalotonConfigValidator {
                     || fullness < MIN_FULLNESS_THRESHOLD || fullness > MAX_FULLNESS_THRESHOLD) {
                 return ValidationResult.fail("Orders fullnessThreshold must be between 0.01 and 1.0");
             }
+            orders.setClickDelayTicks(orders.getClickDelayTicks());
+            orders.setCooldownSeconds(orders.getCooldownSeconds());
 
             return ValidationResult.ok(normalized);
         } catch (IllegalArgumentException e) {

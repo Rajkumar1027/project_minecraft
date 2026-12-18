@@ -123,6 +123,7 @@ public final class OrdersDepositStateMachine {
     private long totalStacksDepositedSession = 0L;
     private int roundRobinIndex = 0;
     private boolean commandSent = false;
+    private boolean dryRun = false;
     private int ordersListContainerId = -1;
     private int lastClosedContainerId = -1;
     private int deliveryCyclesThisRun = 0;
@@ -130,6 +131,10 @@ public final class OrdersDepositStateMachine {
 
     public State getState() {
         return state;
+    }
+
+    public boolean isDryRun() {
+        return dryRun;
     }
 
     public String getActiveTargetPlayer() {
@@ -157,6 +162,7 @@ public final class OrdersDepositStateMachine {
         this.ticksInStep = 0;
         this.cooldownTicksRemaining = 0;
         this.commandSent = false;
+        this.dryRun = false;
         this.matchedOrderItems = Set.of();
         this.ordersListContainerId = -1;
         this.lastClosedContainerId = -1;
@@ -176,10 +182,10 @@ public final class OrdersDepositStateMachine {
         }
         List<String> valid = new ArrayList<>();
         for (String target : rawTargets) {
-            if (target == null || target.isBlank()) {
+            String trimmed = macaloton.config.MacalotonConfigValidator.normalizeOrdersTargetBuyer(target);
+            if (trimmed.isBlank()) {
                 continue;
             }
-            String trimmed = target.trim();
             if (macaloton.config.MacalotonConfigValidator.isValidMinecraftUsername(trimmed)) {
                 valid.add(trimmed);
             }
@@ -212,6 +218,13 @@ public final class OrdersDepositStateMachine {
         return false;
     }
 
+    public static double computeFillRatio(MacalotonStateSnapshot.InventorySummary inv) {
+        if (inv == null || inv.totalSlots() <= 0) {
+            return 0.0;
+        }
+        return Math.max(0.0, Math.min(1.0, (double) inv.occupiedSlots() / (double) inv.totalSlots()));
+    }
+
     public static boolean isFullnessTriggered(MacalotonStateSnapshot.InventorySummary inv, MacalotonConfig config) {
         if (inv == null || config == null || !config.isOrdersEffective() || inv.totalSlots() <= 0) {
             return false;
@@ -220,7 +233,7 @@ public final class OrdersDepositStateMachine {
         if (!hasConfiguredOrderItem(inv, items)) {
             return false;
         }
-        double fillRatio = (double) inv.occupiedSlots() / (double) inv.totalSlots();
+        double fillRatio = computeFillRatio(inv);
         return fillRatio >= config.getOrders().getFullnessThreshold();
     }
 
@@ -228,6 +241,15 @@ public final class OrdersDepositStateMachine {
             MacalotonConfig config,
             MacalotonStateSnapshot.InventorySummary inventory,
             OrdersSafetySnapshot safety
+    ) {
+        return startDeposit(config, inventory, safety, false);
+    }
+
+    public String startDeposit(
+            MacalotonConfig config,
+            MacalotonStateSnapshot.InventorySummary inventory,
+            OrdersSafetySnapshot safety,
+            boolean dryRun
     ) {
         if (safety == null || !safety.isSafeAndArmed()) {
             this.state = State.ABORTED;
@@ -272,6 +294,7 @@ public final class OrdersDepositStateMachine {
         this.cooldownTicksRemaining = 0;
         this.stacksTransferredThisRun = 0;
         this.commandSent = false;
+        this.dryRun = dryRun;
         this.ordersListContainerId = -1;
         this.lastClosedContainerId = -1;
         this.deliveryCyclesThisRun = 0;
@@ -361,6 +384,12 @@ public final class OrdersDepositStateMachine {
         if (openMenu != null) {
             this.ticksInStep = 0;
             if (isDeliverScreenTitle(openMenu.title())) {
+                if (this.dryRun) {
+                    this.lastOutcomeReason = "Dry-run opened delivery GUI"
+                            + (this.activeTargetPlayer.isBlank() ? "" : " for " + this.activeTargetPlayer);
+                    this.state = State.CLOSING;
+                    return new TickAction(this.state, null, null, ClickActionType.NONE, true, this.lastOutcomeReason);
+                }
                 this.matchedOrderItems = this.configuredItems;
                 this.state = State.FILLING_DELIVERY_GUI;
                 return new TickAction(this.state, null, null, ClickActionType.NONE, false, "Opened delivery GUI");
@@ -397,6 +426,14 @@ public final class OrdersDepositStateMachine {
         String matchedId = resolveMatchedItemId(targetOrderSlot, this.configuredItems);
         this.matchedOrderItems = matchedId != null ? Set.of(matchedId) : this.configuredItems;
         this.ordersListContainerId = openMenu.containerId();
+        if (this.dryRun) {
+            this.lastOutcomeReason = "Dry-run matched slot " + targetOrderSlot.slotIndex()
+                    + " (" + targetOrderSlot.itemId() + ")"
+                    + (this.activeTargetPlayer.isBlank() ? "" : " for " + this.activeTargetPlayer);
+            this.state = State.CLOSING;
+            this.ticksInStep = 0;
+            return new TickAction(this.state, null, null, ClickActionType.NONE, true, this.lastOutcomeReason);
+        }
         this.state = State.WAIT_FOR_DELIVER_GUI;
         this.ticksInStep = 0;
         return new TickAction(

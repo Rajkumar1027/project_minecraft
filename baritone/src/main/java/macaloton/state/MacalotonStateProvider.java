@@ -123,7 +123,8 @@ public final class MacalotonStateProvider {
             return MacalotonStateSnapshot.InventorySummary.empty();
         }
         Inventory inv = player.getInventory();
-        int size = inv.getContainerSize();
+        // Main inventory + hotbar is strictly 36 slots (0..35); exclude armor/offhand from fullness math.
+        int size = Math.min(36, inv.getContainerSize());
         List<StackEntry> entries = new ArrayList<>(size);
         for (int i = 0; i < size; i++) {
             ItemStack stack = inv.getItem(i);

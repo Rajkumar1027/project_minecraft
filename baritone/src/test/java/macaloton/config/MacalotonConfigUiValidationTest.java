@@ -158,6 +158,42 @@ public class MacalotonConfigUiValidationTest {
         }
     }
 
+    @Test
+    public void ordersBuyerNormalizationAndOrdersLayoutBounds() {
+        assertEquals("SHIFT", MacalotonConfigValidator.normalizeOrdersTargetBuyer(" /orders SHIFT "));
+        assertEquals("jon", MacalotonConfigValidator.normalizeOrdersTargetBuyer("/ORDERS jon"));
+        assertEquals(List.of("SHIFT", "jon"),
+                MacalotonConfigValidator.validateOrdersTargetPlayers(List.of("/orders SHIFT", "jon", "shift")));
+
+        MacalotonConfig.OrdersConfig oc = new MacalotonConfig.OrdersConfig();
+        assertTrue(oc.isAutoTrigger());
+        assertEquals(2, oc.getClickDelayTicks());
+        assertEquals(15, oc.getCooldownSeconds());
+        assertTrue(oc.isSoundEnabled());
+        assertTrue(oc.isChatMessagesEnabled());
+        oc.setAutoTrigger(false);
+        oc.setClickDelayTicks(5);
+        oc.setCooldownSeconds(30);
+        oc.setSoundEnabled(false);
+        oc.setChatMessagesEnabled(false);
+        MacalotonConfig.OrdersConfig copied = oc.copy();
+        assertFalse(copied.isAutoTrigger());
+        assertEquals(5, copied.getClickDelayTicks());
+        assertEquals(30, copied.getCooldownSeconds());
+        assertFalse(copied.isSoundEnabled());
+        assertFalse(copied.isChatMessagesEnabled());
+
+        int[][] viewports = {{480, 250}, {640, 360}, {960, 495}};
+        for (int[] vp : viewports) {
+            macaloton.gui.MacalotonScreen.LayoutMetrics base = macaloton.gui.MacalotonScreen.computeLayout(vp[0], vp[1]);
+            macaloton.gui.MacalotonScreen.OrdersLayout ol = macaloton.gui.MacalotonScreen.computeOrdersLayout(base);
+            assertTrue("Header must stay above cards", ol.headerBottom() <= ol.cardsTop());
+            assertTrue("Cards must stay within bodyBottom", ol.cardsBottom() <= base.bodyBottom());
+            assertTrue("Left and right cards must not overlap", ol.leftCardX() + ol.leftCardW() < ol.rightCardX());
+            assertTrue("Right card must stay inside panel", ol.rightCardX() + ol.rightCardW() <= base.panelLeft() + base.panelWidth());
+        }
+    }
+
     private static void assertThrowsIllegalArg(Runnable action) {
         try {
             action.run();

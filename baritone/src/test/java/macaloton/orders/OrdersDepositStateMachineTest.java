@@ -227,4 +227,49 @@ public class OrdersDepositStateMachineTest {
         assertEquals(OrdersDepositStateMachine.State.ABORTED, interrupted.state());
         assertTrue(interrupted.closeContainer());
     }
+
+    @Test
+    public void dryRunMatchesListingAndClosesWithoutTransfer() {
+        MacalotonConfig cfg = armedOrdersConfig();
+        MacalotonStateSnapshot.InventorySummary inv = inventory(32, 36, Map.of("minecraft:oak_log", 64));
+        OrdersDepositStateMachine sm = new OrdersDepositStateMachine();
+
+        assertNull(sm.startDeposit(cfg, inv, armedSafe(), true));
+        assertTrue(sm.isDryRun());
+        OrdersDepositStateMachine.TickAction t1 = sm.tick(armedSafe(), null, 60, 2, 36);
+        assertEquals("orders OwnerA", t1.sendOrdersCommand());
+
+        OrdersDepositStateMachine.OrderMenuSnapshot ordersList = new OrdersDepositStateMachine.OrderMenuSnapshot(
+                20,
+                "Orders",
+                List.of(
+                        new OrdersDepositStateMachine.OrderSlotSnapshot(10, false, "minecraft:oak_log", "Oak Log", List.of("Buyer: OwnerA"), 1, 64),
+                        new OrdersDepositStateMachine.OrderSlotSnapshot(54, true, "minecraft:oak_log", "Oak Log", List.of(), 64, 64)
+                )
+        );
+        sm.tick(armedSafe(), ordersList, 60, 2, 36);
+        OrdersDepositStateMachine.TickAction dryMatch = sm.tick(armedSafe(), ordersList, 60, 2, 36);
+        assertEquals(OrdersDepositStateMachine.State.CLOSING, dryMatch.state());
+        assertEquals(OrdersDepositStateMachine.ClickActionType.NONE, dryMatch.clickType());
+        assertTrue(dryMatch.closeContainer());
+        assertEquals(0, sm.getStacksTransferredThisRun());
+
+        OrdersDepositStateMachine.TickAction done = sm.tick(armedSafe(), null, 60, 2, 36);
+        assertEquals(OrdersDepositStateMachine.State.RESUMING, done.state());
+    }
+
+    @Test
+    public void full36SlotTriggerAndSlashOrdersPrefixNormalization() {
+        MacalotonConfig cfg = armedOrdersConfig();
+        cfg.getOrders().setTargetPlayers(List.of("/orders SHIFT"));
+        cfg.getOrders().setFullnessThreshold(1.0);
+        assertEquals(List.of("SHIFT"), OrdersDepositStateMachine.validateRuntimeTargetPlayers(cfg));
+
+        MacalotonStateSnapshot.InventorySummary almostFull = inventory(35, 36, Map.of("minecraft:oak_log", 64));
+        assertFalse(OrdersDepositStateMachine.isFullnessTriggered(almostFull, cfg));
+
+        MacalotonStateSnapshot.InventorySummary full36 = inventory(36, 36, Map.of("minecraft:oak_log", 64));
+        assertTrue(OrdersDepositStateMachine.isFullnessTriggered(full36, cfg));
+        assertEquals(1.0, OrdersDepositStateMachine.computeFillRatio(full36), 1e-6);
+    }
 }

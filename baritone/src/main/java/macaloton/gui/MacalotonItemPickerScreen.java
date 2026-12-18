@@ -48,14 +48,14 @@ public class MacalotonItemPickerScreen extends Screen {
     public static final int GRID_ROWS = 6;
     public static final int ITEMS_PER_PAGE = GRID_COLS * GRID_ROWS;
 
-    private static final int COLOR_PANEL_BG = 0xEE0F172A;
-    private static final int COLOR_PANEL_BORDER = 0xFF334155;
-    private static final int COLOR_SLOT_BG = 0xAA1E293B;
-    private static final int COLOR_SLOT_HOVER_BG = 0x66FFFFFF;
-    private static final int COLOR_SLOT_HOVER_BORDER = 0xFF38BDF8;
+    private static final int COLOR_PANEL_BG = 0xEA050505;
+    private static final int COLOR_PANEL_BORDER = 0xFF2A3142;
+    private static final int COLOR_SLOT_BG = 0xBB10131C;
+    private static final int COLOR_SLOT_HOVER_BG = 0x55FF7A18;
+    private static final int COLOR_SLOT_HOVER_BORDER = 0xFFFF7A18;
     private static final int COLOR_TEXT_PRIMARY = 0xFFF8FAFC;
-    private static final int COLOR_TEXT_MUTED = 0xFFCBD5E1;
-    private static final int COLOR_ACCENT = 0xFF38BDF8;
+    private static final int COLOR_TEXT_MUTED = 0xFFA1A1AA;
+    private static final int COLOR_ACCENT = 0xFFFF7A18;
 
     public record PickerItemEntry(String registryId, String displayName) {
     }

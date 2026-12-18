@@ -29,6 +29,7 @@ import macaloton.api.process.IMacalotonProcess;
 import macaloton.MacalotonRuntime;
 import macaloton.config.MacalotonConfig;
 import macaloton.config.MacalotonConfigManager;
+import macaloton.config.MacalotonConfigValidator;
 import macaloton.diagnostics.BuildMetadata;
 import macaloton.llm.LlmRouter;
 import macaloton.llm.ProviderHealth;
@@ -37,6 +38,7 @@ import macaloton.orders.OrdersNavigator;
 import macaloton.safety.HookCircuitBreaker;
 import macaloton.safety.SafetyMonitor;
 import macaloton.shop.ShopNavigator;
+import macaloton.state.MacalotonStateSnapshot;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.ClickEvent;
@@ -343,17 +345,22 @@ public class MacalotonCommand extends Command {
         if ("status".equals(action)) {
             MacalotonConfig cfg = runtime.getConfigManager().getConfig();
             List<String> validTargets = OrdersDepositStateMachine.validateRuntimeTargetPlayers(cfg);
+            MacalotonStateSnapshot snap = runtime.captureStateSnapshot();
+            int pct = (int) Math.round(OrdersDepositStateMachine.computeFillRatio(snap.inventory()) * 100.0);
             logDirect("Macaloton Orders: effective=" + cfg.isOrdersEffective()
-                    + " (automation=" + cfg.isAutomationEnabled() + ", orders.enabled=" + cfg.getOrders().isEnabled() + ")"
+                    + " (automation=" + cfg.isAutomationEnabled() + ", orders.enabled=" + cfg.getOrders().isEnabled()
+                    + ", autoTrigger=" + cfg.getOrders().isAutoTrigger() + ")"
                     + " | state=" + nav.getState()
-                    + " | targets=" + validTargets.size()
+                    + " | targets=" + (validTargets.isEmpty() ? "<global>" : String.join(",", validTargets))
                     + " | items=" + cfg.getOrders().getItems().size()
-                    + " | fullness=" + cfg.getOrders().getFullnessThreshold()
-                    + " | deposited=" + nav.getTotalStacksDepositedSession());
+                    + " | inv=" + snap.inventory().occupiedSlots() + "/" + snap.inventory().totalSlots() + " (" + pct + "%)"
+                    + " | threshold=" + (int) Math.round(cfg.getOrders().getFullnessThreshold() * 100.0) + "%"
+                    + " | deposited=" + nav.getTotalStacksDepositedSession()
+                    + " | lastRun=" + nav.getLastRunStatus());
             return;
         }
         if ("run".equals(action)) {
-            String err = nav.requestDeposit(Minecraft.getInstance(), impl, runtime);
+            String err = nav.requestDeposit(Minecraft.getInstance(), impl, runtime, false);
             if (err != null) {
                 logDirect("Orders run blocked: " + err, ChatFormatting.RED);
             } else {
@@ -361,7 +368,57 @@ public class MacalotonCommand extends Command {
             }
             return;
         }
-        throw new CommandInvalidTypeException(args.consumed(), "status or run");
+        if ("dryrun".equals(action)) {
+            String err = nav.requestDeposit(Minecraft.getInstance(), impl, runtime, true);
+            if (err != null) {
+                logDirect("Orders dry-run blocked: " + err, ChatFormatting.RED);
+            } else {
+                logDirect("Started /orders dry-run cycle");
+            }
+            return;
+        }
+        if ("enable".equals(action) || "disable".equals(action)) {
+            boolean enable = "enable".equals(action);
+            MacalotonConfig updated = runtime.getConfigManager().getConfig().copy();
+            updated.getOrders().setEnabled(enable);
+            if (enable && !updated.isAutomationEnabled()) {
+                updated.setAutomationEnabled(true);
+            }
+            try {
+                runtime.getConfigManager().saveConfig(updated);
+                logDirect("Orders " + (enable ? "enabled" : "disabled")
+                        + " (effective=" + updated.isOrdersEffective() + ")", ChatFormatting.GREEN);
+            } catch (Exception e) {
+                logDirect("Failed to save orders toggle: " + e.getMessage(), ChatFormatting.RED);
+            }
+            return;
+        }
+        if ("target".equals(action)) {
+            String rawTarget = args.hasAny() ? args.getString() : "";
+            String normalized = MacalotonConfigValidator.normalizeOrdersTargetBuyer(rawTarget);
+            if (normalized.isBlank()) {
+                MacalotonConfig updated = runtime.getConfigManager().getConfig().copy();
+                updated.getOrders().setTargetPlayers(java.util.Collections.emptyList());
+                try {
+                    runtime.getConfigManager().saveConfig(updated);
+                    logDirect("Orders target cleared (global /orders mode)", ChatFormatting.GREEN);
+                } catch (Exception e) {
+                    logDirect("Failed to save orders target: " + e.getMessage(), ChatFormatting.RED);
+                }
+                return;
+            }
+            try {
+                List<String> targets = MacalotonConfigValidator.validateOrdersTargetPlayers(List.of(normalized));
+                MacalotonConfig updated = runtime.getConfigManager().getConfig().copy();
+                updated.getOrders().setTargetPlayers(targets);
+                runtime.getConfigManager().saveConfig(updated);
+                logDirect("Orders target set to " + targets.get(0) + " (/orders " + targets.get(0) + ")", ChatFormatting.GREEN);
+            } catch (Exception e) {
+                logDirect("Invalid orders target: " + e.getMessage(), ChatFormatting.RED);
+            }
+            return;
+        }
+        throw new CommandInvalidTypeException(args.consumed(), "status, run, dryrun, enable, disable, or target <player>");
     }
 
     private void handleSafety(IArgConsumer args) throws CommandException {
